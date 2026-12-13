@@ -5,7 +5,6 @@
 | 目录 | 上游 | 基于版本 | 说明 |
 |---|---|---|---|
 | `winc/` | [DEEIX-AI/Winc](https://github.com/DEEIX-AI/Winc)（GPL-3.0） | v0.2.991 | 代码编辑器：DPI 接口回退、无 ConPTY 时用 winpty 做内置终端、更新源改为本仓库（签名 appcast + WinHTTP）、MinGW 构建嵌入图标 |
-| `zeroterm/` | [zjl1985/zero-terminal](https://github.com/zjl1985/zero-terminal)（上游暂未发布许可证，暂按 MIT 对待，待上游发布后调整） | c2e5d487（v0.0.1） | 终端 / SSH 客户端：无 ConPTY 时用 winpty、增加 cmd、自动找 Git 自带的 ssh.exe、检查本仓库 Releases 提示新版本、MinGW 构建嵌入图标 |
 | `codex/` | [openai/codex](https://github.com/openai/codex)（Apache-2.0） | rust-v0.177.3 | Codex CLI：8.1 控制台兼容（ANSI→控制台 API 转换）、Win10 专属函数的 8.1 替代实现、ConPTY→管道回退 |
 
 每个目录里：
@@ -23,9 +22,8 @@
 | 程序 | 版本号 | Release 标签 | 附件 | 程序怎么发现新版本 |
 |---|---|---|---|---|
 | Winc | `0.2.991-win81.N` | `winc-v0.2.991-win81.N` | `winc-win81-x64.zip` | 读 `updates/winc/appcast-windows.xml`（Ed25519 签名），提示后打开 Releases 页手动下载 |
-| Zero Terminal | `0.0.1-win81.N` | `zeroterm-v0.0.1-win81.N` | `zeroterm-win81-x64.zip` | 读 GitHub Releases 列表里 `zeroterm-v` 开头的标签，提示后打开那个 Release 页 |
 
-`N` 是在同一个上游版本上的第几次发布；上游出新版后从 1 重新数。两者都只提示、不自动替换文件。
+`N` 是在同一个上游版本上的第几次发布；上游出新版后从 1 重新数。只提示、不自动替换文件。
 
 发布 Winc 新版的步骤：
 
@@ -42,4 +40,4 @@
 - MinGW-w64 GCC，`_WIN32_WINNT=0x0603`
 - 编完用 `audit.sh` 一类的方法核对导入表，确认没有 Win10 才有的系统函数
 
-Codex 在一台真实 Win8.1 x64 上测过；Winc 和 Zero Terminal 目前只在 Wine 里测过，不保证所有功能都可用。
+Codex 在一台真实 Win8.1 x64 上测过；Winc 目前只在 Wine 里测过，不保证所有功能都可用。
