@@ -42,8 +42,8 @@ mod system;
 mod theme;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod trash;
-#[cfg(not(target_os = "macos"))]
 mod update_source;
+#[cfg(not(target_os = "macos"))]
 mod updates;
 mod view;
 #[cfg(all(unix, not(target_os = "macos")))]

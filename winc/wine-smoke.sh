@@ -1,7 +1,7 @@
 #!/bin/bash
 # usage: wine-smoke.sh <dir-with-winc.exe> <shot.png> [args...]
 DIR=$1; SHOT=$2; shift 2
-export WINEPREFIX=~/workspace/winc-win81/wineprefix WINEDEBUG=-all WINEARCH=win64
+export WINEPREFIX=~/workspace/winc-win81/wineprefix WINEDEBUG=${WDBG:--all} WINEARCH=win64
 export DISPLAY=:77
 pkill -f "Xvfb :77" 2>/dev/null
 Xvfb :77 -screen 0 1280x800x24 >/dev/null 2>&1 &

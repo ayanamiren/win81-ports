@@ -132,7 +132,7 @@ pub fn start(
     state: impl Fn(UpdateState) + Send + Sync + 'static,
     tick: impl Fn() + Send + 'static,
 ) -> bool {
-    // 更新通道和公钥见 `crate::update_source`（暂时留空，留空时不检查更新）。
+    // 更新通道和公钥见 `crate::update_source`（Win8.1 版指向 GitHub 仓库 ayanamiren/win81-ports）。
     let feeds = feeds(crate::update_source::channels());
     let Some(key) = crate::update_source::public_key().and_then(public_key) else {
         return false;
@@ -227,7 +227,7 @@ pub fn check() {
         // `Err` 是各通道都失败的原因；`Ok(None)` 表示没有更新的版本。
         let newer = race(&updater.feeds, &updater.key).map(|xml| {
             newest(&xml, std::env::consts::ARCH)
-                .filter(|item| newer(&item.version, winc_version::VERSION))
+                .filter(|item| newer(&item.version, crate::update_source::current_version()))
         });
         work(|w| {
             w.busy = false;

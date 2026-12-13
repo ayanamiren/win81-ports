@@ -1,7 +1,28 @@
+diff --git a/crates/winc-app/Cargo.toml b/crates/winc-app/Cargo.toml
+index a1b05b1..a5b3797 100644
+--- a/crates/winc-app/Cargo.toml
++++ b/crates/winc-app/Cargo.toml
+@@ -88,6 +88,7 @@ windows-sys = { workspace = true, features = [
+     "Win32_Foundation",
+     "Win32_Graphics_Dwm",
+     "Win32_Graphics_Gdi",
++    "Win32_Networking_WinHttp",
+     "Win32_Security",
+     "Win32_Security_Credentials",
+     "Win32_Storage_FileSystem",
 diff --git a/crates/winc-app/src/app/release_notes.rs b/crates/winc-app/src/app/release_notes.rs
-index a65d959..77fdb43 100644
+index a65d959..3435e8b 100644
 --- a/crates/winc-app/src/app/release_notes.rs
 +++ b/crates/winc-app/src/app/release_notes.rs
+@@ -26,7 +26,7 @@ impl App {
+     /// 状态为空（第一次运行）时不提示，改为开始首次设置：开始页只显示「首次设置」，直到用户
+     /// 点击「完成」。版本与上次运行时相同或更旧时不提示。
+     pub(crate) fn note_version(&mut self) {
+-        let current = winc_version::VERSION;
++        let current = crate::update_source::current_version();
+         let previous = self.state.version.clone();
+         if previous.as_deref() == Some(current) {
+             return;
 @@ -39,7 +39,8 @@ impl App {
          let older = previous
              .as_deref()
@@ -12,6 +33,15 @@ index a65d959..77fdb43 100644
              return;
          }
          self.release_notes.notice = Some(previous);
+@@ -56,7 +57,7 @@ impl App {
+             NoticeKind::Done,
+             t!(
+                 "workspace-release-notes-updated",
+-                version = winc_version::VERSION
++                version = crate::update_source::current_version()
+             ),
+             NoticeAction::ReleaseNotes(previous),
+         );
 @@ -67,6 +68,11 @@ impl App {
      ///
      /// 没有事件循环（测试）时只打开标签，不请求网络。
@@ -24,6 +54,15 @@ index a65d959..77fdb43 100644
          let title = t!("workspace-release-notes-title");
          let index = self.editor.show_reading(title, Reading::Loading);
          self.release_notes.tab = Some(self.editor.documents[index].id);
+@@ -78,7 +84,7 @@ impl App {
+             return;
+         };
+         let locale = winc_i18n::locale();
+-        let current = winc_version::VERSION;
++        let current = crate::update_source::current_version();
+         let missing = t!("workspace-release-notes-missing", version = current);
+         winc_editor::background::spawn_blocking(move || {
+             let notes = release_notes::load(locale, &scope, &missing);
 @@ -118,8 +124,11 @@ impl App {
  
      /// 在浏览器中打开完整的更新日志。
@@ -39,7 +78,7 @@ index a65d959..77fdb43 100644
                  NoticeKind::Error,
                  t!("preview-markdown-link-open-failed", error = e.to_string()),
 diff --git a/crates/winc-app/src/app/remote/programs.rs b/crates/winc-app/src/app/remote/programs.rs
-index 63c4e03..944b45e 100644
+index 63c4e03..23e7a81 100644
 --- a/crates/winc-app/src/app/remote/programs.rs
 +++ b/crates/winc-app/src/app/remote/programs.rs
 @@ -224,7 +224,7 @@ fn read(path: &Path, listed: &Listed) -> Option<Vec<u8>> {
@@ -47,7 +86,7 @@ index 63c4e03..944b45e 100644
  /// 这个构建没有更新通道、下载失败或内容不对时返回给用户看的原因。
  fn download(listed: &Listed) -> Result<Vec<u8>, String> {
 -    let channels = option_env!("WINC_UPDATE_CHANNELS").unwrap_or_default();
-+    let channels = crate::update_source::channels();
++    let channels = crate::update_source::server_channels();
      let url =
          server_url(channels, &listed.system).ok_or_else(|| t!("workspace-remote-no-server"))?;
      let content = crate::web::fetch(&url, DOWNLOAD_TIMEOUT, Some(listed.size))
@@ -79,6 +118,17 @@ index a7ae8e0..974a2a0 100644
                          self.notify(
                              NoticeKind::Error,
                              t!("preview-markdown-link-open-failed", error = e.to_string()),
+diff --git a/crates/winc-app/src/layout/settings/about.rs b/crates/winc-app/src/layout/settings/about.rs
+index 6a0dd75..0bf27eb 100644
+--- a/crates/winc-app/src/layout/settings/about.rs
++++ b/crates/winc-app/src/layout/settings/about.rs
+@@ -109,5 +109,5 @@ pub fn version_label() -> String {
+         "aarch64" => "arm64",
+         other => other,
+     };
+-    format!("{} ({arch})", winc_version::VERSION)
++    format!("{} ({arch})", crate::update_source::current_version())
+ }
 diff --git a/crates/winc-app/src/layout/settings/pages.rs b/crates/winc-app/src/layout/settings/pages.rs
 index 49a4710..2412b58 100644
 --- a/crates/winc-app/src/layout/settings/pages.rs
@@ -106,64 +156,58 @@ index 49a4710..2412b58 100644
              ],
          }
 diff --git a/crates/winc-app/src/lib.rs b/crates/winc-app/src/lib.rs
-index 946058d..d777665 100644
+index 946058d..e4e0b34 100644
 --- a/crates/winc-app/src/lib.rs
 +++ b/crates/winc-app/src/lib.rs
-@@ -43,6 +43,7 @@ mod theme;
+@@ -42,6 +42,7 @@ mod system;
+ mod theme;
  #[cfg(all(unix, not(target_os = "macos")))]
  mod trash;
- #[cfg(not(target_os = "macos"))]
 +mod update_source;
+ #[cfg(not(target_os = "macos"))]
  mod updates;
  mod view;
- #[cfg(all(unix, not(target_os = "macos")))]
 diff --git a/crates/winc-app/src/release_notes.rs b/crates/winc-app/src/release_notes.rs
-index 787e63b..616605e 100644
+index 787e63b..23cee2a 100644
 --- a/crates/winc-app/src/release_notes.rs
 +++ b/crates/winc-app/src/release_notes.rs
-@@ -10,8 +10,8 @@ use winc_i18n::Locale;
+@@ -10,8 +10,7 @@ use winc_i18n::Locale;
  #[cfg(test)]
  mod tests;
  
 -/// 更新日志所在的地址，其后接语言对应的文件名。
 -const NOTES: &str = "https://winc.si/releases/notes/";
-+// 更新日志、下载页和更新日志页的地址都由 `crate::update_source` 中的更新地址得出；
-+// 更新地址暂时留空，留空时这些地址都为 `None`。
++// 更新日志、下载页和更新日志页的地址都在 `crate::update_source` 中集中设置。
  
  /// 请求更新日志的等待上限（秒），与请求 appcast 的上限相同：两者是同一站点上大小相近的文件。
  const TIMEOUT: u64 = 15;
-@@ -32,39 +32,45 @@ pub enum Scope {
+@@ -32,41 +31,42 @@ pub enum Scope {
      Since(Option<String>),
  }
  
 -/// 返回语言 `locale` 的更新日志的地址。
 -pub(crate) fn url(locale: Locale) -> String {
-+/// 返回语言 `locale` 的更新日志的地址；没有设置更新地址时返回 `None`。
++/// 返回语言 `locale` 的更新日志的地址；没有设置更新日志目录时返回 `None`。
 +pub(crate) fn url(locale: Locale) -> Option<String> {
-+    let base = crate::update_source::base()?;
++    let base = crate::update_source::notes_base()?;
      let file = match locale {
          Locale::ZhCn => "zh-cn.md",
          Locale::EnUs => "en.md",
      };
 -    format!("{NOTES}{file}")
-+    Some(format!("{base}/releases/notes/{file}"))
++    Some(format!("{base}/{file}"))
  }
  
 -/// 返回语言 `locale` 的下载页地址：不由应用自己更新的安装从这里取得新版本。
-+/// 返回语言 `locale` 的下载页地址：不由应用自己更新的安装从这里取得新版本。没有设置更新地址时
-+/// 返回 `None`。
++/// 返回下载页地址：不由应用自己更新的安装（便携版）从这里取得新版本。没有设置时返回 `None`。
  #[cfg_attr(target_os = "macos", allow(dead_code))]
 -pub(crate) fn downloads(locale: Locale) -> &'static str {
 -    match locale {
 -        Locale::ZhCn => "https://winc.si/zh-cn/downloads",
 -        Locale::EnUs => "https://winc.si/downloads",
 -    }
-+pub(crate) fn downloads(locale: Locale) -> Option<String> {
-+    let base = crate::update_source::base()?;
-+    Some(match locale {
-+        Locale::ZhCn => format!("{base}/zh-cn/downloads"),
-+        Locale::EnUs => format!("{base}/downloads"),
-+    })
++pub(crate) fn downloads(_locale: Locale) -> Option<String> {
++    crate::update_source::downloads().map(str::to_owned)
  }
  
 -/// 返回语言 `locale` 的、在浏览器中查看完整更新日志的页面地址。
@@ -172,14 +216,14 @@ index 787e63b..616605e 100644
 -        Locale::ZhCn => "https://winc.si/zh-cn/downloads#changelog",
 -        Locale::EnUs => "https://winc.si/downloads#changelog",
 -    }
-+/// 返回语言 `locale` 的、在浏览器中查看完整更新日志的页面地址；没有设置更新地址时返回 `None`。
-+pub(crate) fn page(locale: Locale) -> Option<String> {
-+    downloads(locale).map(|downloads| format!("{downloads}#changelog"))
++/// 返回在浏览器中查看完整更新日志的页面地址；没有设置时返回 `None`。
++pub(crate) fn page(_locale: Locale) -> Option<String> {
++    crate::update_source::notes_page().map(str::to_owned)
 +}
 +
-+/// 是否设置了更新地址（可以读取更新日志）。
++/// 是否设置了更新日志地址（可以读取更新日志）。
 +pub(crate) fn available() -> bool {
-+    crate::update_source::base().is_some()
++    crate::update_source::notes_base().is_some()
  }
  
  /// 取回语言 `locale` 的更新日志，返回其中 `scope` 范围内各版的 Markdown；`missing` 见
@@ -194,64 +238,96 @@ index 787e63b..616605e 100644
 +    let url = url(locale)?;
 +    let bytes = crate::web::fetch(&url, TIMEOUT, Some(MAX_LENGTH as u64)).ok()?;
      let text = std::str::from_utf8(&bytes).ok()?;
-     select(text, scope, winc_version::VERSION, missing)
+-    select(text, scope, winc_version::VERSION, missing)
++    select(text, scope, crate::update_source::current_version(), missing)
  }
+ 
+ /// 返回更新日志 `text` 中 `scope` 范围内各版的 Markdown，`current` 是当前版本。
 diff --git a/crates/winc-app/src/update_source.rs b/crates/winc-app/src/update_source.rs
 new file mode 100644
-index 0000000..0eac61c
+index 0000000..d42b3c4
 --- /dev/null
 +++ b/crates/winc-app/src/update_source.rs
-@@ -0,0 +1,59 @@
-+//! 更新地址，暂时留空，以后可填自己的。
+@@ -0,0 +1,88 @@
++//! 更新地址：Win8.1 版从 GitHub 仓库 `ayanamiren/win81-ports` 取更新。
 +//!
 +//! Win8.1 版不使用官方的更新地址：官方发布的版本在 Windows 8.1 上打不开。所有与更新有关的地址
-+//! 都集中在这一个文件里，留空时：不检查更新、不读取更新日志、不打开下载页，相关入口隐藏或提示
-+//! 「此版本未设置更新地址」，不会发出任何网络请求。
++//! 都集中在这一个文件里：
 +//!
-+//! 以后要启用，在下面填上自己的地址即可（也可以在构建时用环境变量覆盖）：
-+//! - [`UPDATE_BASE`]：发布站点的根地址，例如 `https://example.com`。更新日志取
-+//!   `{UPDATE_BASE}/releases/notes/zh-cn.md`（英文为 `en.md`），下载页为
-+//!   `{UPDATE_BASE}/downloads`（中文为 `{UPDATE_BASE}/zh-cn/downloads`），完整更新日志页为下载页
-+//!   加 `#changelog`。
-+//! - [`UPDATE_CHANNELS`]：更新通道，写法为 `名称=地址`，多个用空格分隔，例如
-+//!   `stable=https://example.com/releases/stable/`；远端主机的服务进程也从第一个通道下载。
-+//! - [`UPDATE_PUBLIC_KEY`]：用来验证更新包签名的 EdDSA 公钥。通道和公钥都填了才会检查更新。
++//! - [`UPDATE_CHANNELS`]：appcast 所在的目录，写法为 `名称=地址`，多个用空格分隔。appcast 文件为
++//!   `{地址}/appcast-windows.xml`，放在仓库的 `updates/winc/` 下，经 raw.githubusercontent.com 读取；
++//!   appcast 末尾有 EdDSA 签名，用 [`UPDATE_PUBLIC_KEY`] 核对。通道和公钥都填了才会检查更新。
++//! - [`UPDATE_PUBLIC_KEY`]：用来验证 appcast 和更新包签名的 Ed25519 公钥（base64）。
++//! - [`NOTES_BASE`]：更新日志所在目录，取 `{NOTES_BASE}/zh-cn.md`（英文为 `en.md`）。
++//! - [`DOWNLOADS`]：下载页，便携版发现新版本时打开这里手动下载（GitHub Releases）。
++//! - [`NOTES_PAGE`]：在浏览器中查看完整更新日志的页面。
++//!
++//! 便携版只提醒、不自动替换自身（见 `crate::updates::Delivery::Download`）。Win8.1 版的版本号为
++//! `{上游版本}-win81.{WIN81_BUILD}`，例如 `0.2.991-win81.1`；对应的 Release 标签为
++//! `winc-v0.2.991-win81.1`。
++//!
++//! 每一项都可以改成空字符串来关闭；也可以在构建时用对应的 `WINC_*` 环境变量覆盖。
 +
-+// 更新地址，暂时留空，以后可填自己的。
-+pub(crate) const UPDATE_BASE: &str = "";
-+// 更新通道，暂时留空，以后可填自己的。
-+pub(crate) const UPDATE_CHANNELS: &str = "";
-+// 更新包签名公钥，暂时留空，以后可填自己的。
-+pub(crate) const UPDATE_PUBLIC_KEY: &str = "";
++/// 更新通道（appcast 所在目录）。
++pub(crate) const UPDATE_CHANNELS: &str =
++    "stable=https://raw.githubusercontent.com/ayanamiren/win81-ports/main/updates/winc";
++/// 更新包签名公钥（Ed25519，base64）。
++pub(crate) const UPDATE_PUBLIC_KEY: &str = "qhqo14rX7m95fFwZc7RzUTFFFPuqlYdPxBNxPpFfAzA=";
++/// 更新日志目录。
++pub(crate) const NOTES_BASE: &str =
++    "https://raw.githubusercontent.com/ayanamiren/win81-ports/main/updates/winc/notes";
++/// 下载页。
++pub(crate) const DOWNLOADS: &str = "https://github.com/ayanamiren/win81-ports/releases";
++/// 完整更新日志页。
++pub(crate) const NOTES_PAGE: &str =
++    "https://github.com/ayanamiren/win81-ports/blob/main/updates/winc/notes/zh-cn.md";
++/// Win8.1 版在同一个上游版本上的第几次发布；每发一次新的 Win8.1 版加一。
++pub(crate) const WIN81_BUILD: u32 = 1;
 +
-+/// 返回发布站点的根地址（去掉末尾的 `/`）；没有设置时返回 `None`。
-+///
-+/// 构建时的环境变量 `WINC_UPDATE_BASE` 优先于 [`UPDATE_BASE`]。
-+pub(crate) fn base() -> Option<&'static str> {
-+    let base = option_env!("WINC_UPDATE_BASE")
-+        .unwrap_or(UPDATE_BASE)
-+        .trim()
-+        .trim_end_matches('/');
-+    (!base.is_empty()).then_some(base)
++/// 去掉首尾空白和末尾的 `/`；为空时返回 `None`。
++fn non_empty(value: &'static str) -> Option<&'static str> {
++    let value = value.trim().trim_end_matches('/');
++    (!value.is_empty()).then_some(value)
 +}
 +
-+/// 返回更新通道；没有设置时为空字符串。
-+///
-+/// 构建时的环境变量 `WINC_UPDATE_CHANNELS` 优先于 [`UPDATE_CHANNELS`]。
++/// 返回更新通道；没有设置时为空字符串。`WINC_UPDATE_CHANNELS` 优先。
 +pub(crate) fn channels() -> &'static str {
 +    option_env!("WINC_UPDATE_CHANNELS")
 +        .unwrap_or(UPDATE_CHANNELS)
 +        .trim()
 +}
 +
-+/// 返回更新包签名公钥；没有设置时返回 `None`。
-+///
-+/// 构建时的环境变量 `WINC_UPDATE_PUBLIC_KEY` 优先于 [`UPDATE_PUBLIC_KEY`]。
++/// 远端主机服务进程（winc-server）的下载通道。Win8.1 仓库不发布服务进程，留空：远端功能
++/// 照常提示这个构建没有服务进程，不会到更新仓库里下载不存在的文件。
++#[allow(dead_code)]
++pub(crate) fn server_channels() -> &'static str {
++    option_env!("WINC_SERVER_CHANNELS").unwrap_or("").trim()
++}
++
++/// 返回更新包签名公钥；没有设置时返回 `None`。`WINC_UPDATE_PUBLIC_KEY` 优先。
 +pub(crate) fn public_key() -> Option<&'static str> {
-+    let key = option_env!("WINC_UPDATE_PUBLIC_KEY")
-+        .unwrap_or(UPDATE_PUBLIC_KEY)
-+        .trim();
-+    (!key.is_empty()).then_some(key)
++    non_empty(option_env!("WINC_UPDATE_PUBLIC_KEY").unwrap_or(UPDATE_PUBLIC_KEY))
++}
++
++/// 更新日志目录；没有设置时返回 `None`。`WINC_UPDATE_NOTES` 优先。
++pub(crate) fn notes_base() -> Option<&'static str> {
++    non_empty(option_env!("WINC_UPDATE_NOTES").unwrap_or(NOTES_BASE))
++}
++
++/// 下载页；没有设置时返回 `None`。`WINC_UPDATE_DOWNLOADS` 优先。
++pub(crate) fn downloads() -> Option<&'static str> {
++    non_empty(option_env!("WINC_UPDATE_DOWNLOADS").unwrap_or(DOWNLOADS))
++}
++
++/// 完整更新日志页；没有设置时返回 `None`。`WINC_UPDATE_NOTES_PAGE` 优先。
++pub(crate) fn notes_page() -> Option<&'static str> {
++    non_empty(option_env!("WINC_UPDATE_NOTES_PAGE").unwrap_or(NOTES_PAGE))
++}
++
++/// 用来和 appcast 比较的当前版本：`{上游版本}-win81.{WIN81_BUILD}`。
++pub(crate) fn current_version() -> &'static str {
++    static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
++    VERSION.get_or_init(|| format!("{}-win81.{WIN81_BUILD}", winc_version::VERSION))
 +}
 +
 +/// 没有设置更新地址时显示的提示。
@@ -262,7 +338,7 @@ index 0000000..0eac61c
 +    }
 +}
 diff --git a/crates/winc-app/src/updates.rs b/crates/winc-app/src/updates.rs
-index e06ab29..33b1d73 100644
+index e06ab29..2927a4d 100644
 --- a/crates/winc-app/src/updates.rs
 +++ b/crates/winc-app/src/updates.rs
 @@ -132,8 +132,9 @@ pub fn start(
@@ -271,12 +347,324 @@ index e06ab29..33b1d73 100644
  ) -> bool {
 -    let feeds = feeds(option_env!("WINC_UPDATE_CHANNELS").unwrap_or_default());
 -    let Some(key) = option_env!("WINC_UPDATE_PUBLIC_KEY").and_then(public_key) else {
-+    // 更新通道和公钥见 `crate::update_source`（暂时留空，留空时不检查更新）。
++    // 更新通道和公钥见 `crate::update_source`（Win8.1 版指向 GitHub 仓库 ayanamiren/win81-ports）。
 +    let feeds = feeds(crate::update_source::channels());
 +    let Some(key) = crate::update_source::public_key().and_then(public_key) else {
          return false;
      };
      if feeds.is_empty() {
+@@ -226,7 +227,7 @@ pub fn check() {
+         // `Err` 是各通道都失败的原因；`Ok(None)` 表示没有更新的版本。
+         let newer = race(&updater.feeds, &updater.key).map(|xml| {
+             newest(&xml, std::env::consts::ARCH)
+-                .filter(|item| newer(&item.version, winc_version::VERSION))
++                .filter(|item| newer(&item.version, crate::update_source::current_version()))
+         });
+         work(|w| {
+             w.busy = false;
+diff --git a/crates/winc-app/src/web.rs b/crates/winc-app/src/web.rs
+index 80dcd27..022bbba 100644
+--- a/crates/winc-app/src/web.rs
++++ b/crates/winc-app/src/web.rs
+@@ -1,4 +1,5 @@
+-//! 取回网络上的文件：运行系统的 `curl`，未安装时运行 `wget`，本程序不链接网络库。
++//! 取回网络上的文件：运行系统的 `curl`，未安装时运行 `wget`；Windows 上没有 `curl` 时（如 Windows 8.1）
++//! 改用系统的 WinHTTP（见 `winhttp`）。
+ //!
+ //! 应用内更新、更新日志和 Markdown 网络图片都经过这里，跟随系统的代理设置。
+ 
+@@ -176,6 +177,12 @@ pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u
+         .stdin(Stdio::null())
+         .output();
+     let (output, wget) = match output {
++        // Win8.1 版：Windows 8.1 没有自带 curl，改用系统的 WinHTTP。
++        #[cfg(windows)]
++        Err(e) if e.kind() == io::ErrorKind::NotFound => {
++            return winhttp::fetch(url, timeout.parse().unwrap_or(15), limit);
++        }
++        #[cfg(not(windows))]
+         Err(e) if e.kind() == io::ErrorKind::NotFound => {
+             let output = wget()
+                 .args(["--quiet", "--timeout", &timeout, "--output-document", "-"])
+@@ -208,3 +215,5 @@ pub(crate) fn failure(output: &Output, wget: bool, proxied: bool) -> Failure {
+ 
+ #[cfg(test)]
+ mod tests;
++#[cfg(windows)]
++mod winhttp;
+diff --git a/crates/winc-app/src/web/winhttp.rs b/crates/winc-app/src/web/winhttp.rs
+new file mode 100644
+index 0000000..97cf64b
+--- /dev/null
++++ b/crates/winc-app/src/web/winhttp.rs
+@@ -0,0 +1,267 @@
++//! Win8.1 版：系统里没有 `curl.exe`（Windows 10 1803 起才自带）时，用系统的 WinHTTP 取回文件。
++//!
++//! 只做 [`super::fetch`] 需要的 GET：跟随重定向，TLS 1.2/1.1/1.0（Windows 8.1 的 WinHTTP 支持
++//! TLS 1.2），证书由系统验证。代理：设置里填了 HTTP 代理（或环境变量 `https_proxy` 等）时用它，
++//! 否则按系统（IE）的代理设置自动选择。
++
++#![allow(unsafe_code, reason = "WinHTTP 只有 C 接口")]
++
++use std::ffi::c_void;
++use std::process::Command;
++use std::ptr::{null, null_mut};
++
++use windows_sys::Win32::Foundation::GetLastError;
++use windows_sys::Win32::Networking::WinHttp::*;
++
++use super::Failure;
++
++/// 关闭 WinHTTP 句柄。
++struct Handle(*mut c_void);
++
++impl Drop for Handle {
++    fn drop(&mut self) {
++        if !self.0.is_null() {
++            // SAFETY: 句柄由 WinHTTP 返回，只关闭一次。
++            unsafe { WinHttpCloseHandle(self.0) };
++        }
++    }
++}
++
++/// 以 0 结尾的 UTF-16。
++fn wide(text: &str) -> Vec<u16> {
++    text.encode_utf16().chain(std::iter::once(0)).collect()
++}
++
++/// 把 `https://主机[:端口]/路径` 拆成（是否 https，主机，端口，路径）。
++fn split(url: &str) -> Option<(bool, String, u16, String)> {
++    let (secure, rest) = if let Some(rest) = url.strip_prefix("https://") {
++        (true, rest)
++    } else {
++        (false, url.strip_prefix("http://")?)
++    };
++    let (authority, path) = rest.find('/').map_or((rest, "/"), |at| rest.split_at(at));
++    let authority = authority.rsplit('@').next()?;
++    let (host, port) = match authority.rsplit_once(':') {
++        Some((host, port)) if !host.ends_with(']') || authority.starts_with('[') => {
++            (host, port.parse().ok()?)
++        }
++        _ => (authority, if secure { 443 } else { 80 }),
++    };
++    (!host.is_empty()).then(|| (secure, host.to_owned(), port, path.to_owned()))
++}
++
++/// 设置或环境里的 HTTP 代理：（`主机:端口`，用户名和密码）；没有、或不是 HTTP 代理（如 socks）时
++/// 返回 `None`。
++fn named_proxy() -> Option<(String, Option<(String, String)>)> {
++    let mut probe = Command::new("winc-proxy-probe");
++    winc_editor::proxy::apply(&mut probe);
++    let names = ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "http_proxy", "HTTP_PROXY"];
++    let value = names.iter().find_map(|name| {
++        let set = probe
++            .get_envs()
++            .find(|(key, _)| key.eq_ignore_ascii_case(name))
++            .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()));
++        set.or_else(|| std::env::var(name).ok())
++            .filter(|value| !value.trim().is_empty())
++    })?;
++    parse_proxy(&value)
++}
++
++/// 解析 `http://用户:密码@主机:端口` 形式的代理地址。
++fn parse_proxy(value: &str) -> Option<(String, Option<(String, String)>)> {
++    let value = value.trim();
++    let rest = match value.split_once("://") {
++        Some((scheme, rest)) if scheme.eq_ignore_ascii_case("http") => rest,
++        Some(_) => return None,
++        None => value,
++    };
++    let rest = rest.split('/').next()?;
++    let (user, host) = match rest.rsplit_once('@') {
++        Some((user, host)) => (Some(user), host),
++        None => (None, rest),
++    };
++    let credentials = user.map(|user| {
++        let (name, password) = user.split_once(':').unwrap_or((user, ""));
++        (percent_decode(name), percent_decode(password))
++    });
++    (!host.is_empty()).then(|| (host.to_owned(), credentials))
++}
++
++/// 解码 `%xx`。
++fn percent_decode(text: &str) -> String {
++    let bytes = text.as_bytes();
++    let mut out = Vec::with_capacity(bytes.len());
++    let mut i = 0;
++    while i < bytes.len() {
++        let hex = |b: u8| (b as char).to_digit(16);
++        if bytes[i] == b'%'
++            && let (Some(Some(h)), Some(Some(l))) = (bytes.get(i + 1).map(|b| hex(*b)), bytes.get(i + 2).map(|b| hex(*b)))
++        {
++            out.push((h * 16 + l) as u8);
++            i += 3;
++        } else {
++            out.push(bytes[i]);
++            i += 1;
++        }
++    }
++    String::from_utf8_lossy(&out).into_owned()
++}
++
++/// 最近一次 WinHTTP 错误对应的 [`Failure`]；`proxied` 是请求是否经过指定的代理。
++fn last_failure(proxied: bool) -> Failure {
++    // SAFETY: 只读取本线程的错误码。
++    let code = unsafe { GetLastError() };
++    match code {
++        ERROR_WINHTTP_TIMEOUT => Failure::Timeout,
++        ERROR_WINHTTP_SECURE_FAILURE => Failure::Certificate,
++        ERROR_WINHTTP_CANNOT_CONNECT | ERROR_WINHTTP_NAME_NOT_RESOLVED if proxied => Failure::Proxy,
++        ERROR_WINHTTP_CANNOT_CONNECT | ERROR_WINHTTP_NAME_NOT_RESOLVED => Failure::Network,
++        // 12030 连接被中断、12031 连接被重置、12152 无效应答。
++        12030 | 12031 | 12152 => Failure::Network,
++        other => Failure::Other(format!("WinHTTP error {other}")),
++    }
++}
++
++/// 用 WinHTTP 取回 `url`；`timeout` 秒，`limit` 是长度上限（字节）。
++///
++/// # Errors
++///
++/// 请求失败、服务器返回错误或超过上限时返回失败的原因。
++pub(super) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u8>, Failure> {
++    let (secure, host, port, path) = split(url).ok_or(Failure::Invalid)?;
++    let agent = wide(&format!("Winc/{} (Windows 8.1 build)", winc_version::VERSION));
++    let proxy = named_proxy();
++    let proxied = proxy.is_some();
++    // SAFETY: 传给 WinHTTP 的字符串都以 0 结尾，在调用期间有效；句柄由 `Handle` 关闭。
++    unsafe {
++        let session = match &proxy {
++            Some((proxy, _)) => {
++                let proxy = wide(proxy);
++                let bypass = wide("<local>");
++                WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_NAMED_PROXY, proxy.as_ptr(), bypass.as_ptr(), 0)
++            }
++            None => {
++                // 按系统代理设置自动选择（Windows 8.1 起）；不支持时退回默认设置。
++                let session =
++                    WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0);
++                if session.is_null() {
++                    WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, null(), null(), 0)
++                } else {
++                    session
++                }
++            }
++        };
++        let session = Handle(session);
++        if session.0.is_null() {
++            return Err(last_failure(proxied));
++        }
++        let ms = i32::try_from(timeout.saturating_mul(1000)).unwrap_or(i32::MAX);
++        WinHttpSetTimeouts(session.0, ms, ms, ms, ms);
++        let protocols: u32 = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1
++            | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_1
++            | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
++        WinHttpSetOption(
++            session.0,
++            WINHTTP_OPTION_SECURE_PROTOCOLS,
++            (&raw const protocols).cast(),
++            4,
++        );
++        let host_w = wide(&host);
++        let connect = Handle(WinHttpConnect(session.0, host_w.as_ptr(), port, 0));
++        if connect.0.is_null() {
++            return Err(last_failure(proxied));
++        }
++        let verb = wide("GET");
++        let path_w = wide(&path);
++        let flags = if secure { WINHTTP_FLAG_SECURE } else { 0 };
++        let request = Handle(WinHttpOpenRequest(
++            connect.0,
++            verb.as_ptr(),
++            path_w.as_ptr(),
++            null(),
++            null(),
++            null(),
++            flags,
++        ));
++        if request.0.is_null() {
++            return Err(last_failure(proxied));
++        }
++        // 代理要求认证（407）时，用代理地址里的用户名和密码（Basic）重发一次。
++        let mut status: u32 = 0;
++        for attempt in 0..2 {
++            if WinHttpSendRequest(request.0, null(), 0, null(), 0, 0, 0) == 0
++                || WinHttpReceiveResponse(request.0, null_mut()) == 0
++            {
++                return Err(last_failure(proxied));
++            }
++            let mut size: u32 = 4;
++            if WinHttpQueryHeaders(
++                request.0,
++                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
++                null(),
++                (&raw mut status).cast(),
++                &mut size,
++                null_mut(),
++            ) == 0
++            {
++                return Err(last_failure(proxied));
++            }
++            match (&proxy, status, attempt) {
++                (Some((_, Some((user, password)))), 407, 0) => {
++                    let (user, password) = (wide(user), wide(password));
++                    WinHttpSetCredentials(
++                        request.0,
++                        WINHTTP_AUTH_TARGET_PROXY,
++                        WINHTTP_AUTH_SCHEME_BASIC,
++                        user.as_ptr(),
++                        password.as_ptr(),
++                        null_mut(),
++                    );
++                }
++                _ => break,
++            }
++        }
++        match status {
++            200..=299 => {}
++            407 => return Err(Failure::ProxyAuth),
++            _ => return Err(Failure::Server),
++        }
++        let mut body = Vec::new();
++        let mut chunk = vec![0u8; 64 * 1024];
++        loop {
++            let mut read: u32 = 0;
++            if WinHttpReadData(request.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut read) == 0 {
++                return Err(last_failure(proxied));
++            }
++            if read == 0 {
++                break;
++            }
++            body.extend_from_slice(&chunk[..read as usize]);
++            if limit.is_some_and(|limit| body.len() as u64 > limit) {
++                return Err(Failure::Invalid);
++            }
++        }
++        Ok(body)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::split;
++
++    #[test]
++    fn splits_urls() {
++        assert_eq!(
++            split("https://raw.githubusercontent.com/a/b/main/x.xml"),
++            Some((true, "raw.githubusercontent.com".into(), 443, "/a/b/main/x.xml".into()))
++        );
++        assert_eq!(split("http://h:8080"), Some((false, "h".into(), 8080, "/".into())));
++        assert_eq!(split("ftp://h/"), None);
++        assert_eq!(
++            super::parse_proxy("http://u%40x:p%3Aw@proxy:3128/"),
++            Some(("proxy:3128".into(), Some(("u@x".into(), "p:w".into()))))
++        );
++        assert_eq!(super::parse_proxy("127.0.0.1:7890"), Some(("127.0.0.1:7890".into(), None)));
++        assert_eq!(super::parse_proxy("socks5://127.0.0.1:7890"), None);
++    }
++}
 diff --git a/crates/winc-app/src/windows.rs b/crates/winc-app/src/windows.rs
 index d930c8d..e1a3ba8 100644
 --- a/crates/winc-app/src/windows.rs
@@ -414,64 +802,6 @@ index ffed989..06b38d7 100644
      Some([point.x, point.y, bounds.right, bounds.bottom].map(|v| v as f32 / scale))
  }
  
-diff --git a/crates/winc-pty/examples/winpty_smoke.rs b/crates/winc-pty/examples/winpty_smoke.rs
-new file mode 100644
-index 0000000..ff9f85a
---- /dev/null
-+++ b/crates/winc-pty/examples/winpty_smoke.rs
-@@ -0,0 +1,52 @@
-+//! Win8.1 build smoke test: spawn cmd through the pty backend (set WINC_WINPTY=1 to force winpty).
-+#![allow(unsafe_code, dead_code)]
-+#[cfg(windows)]
-+#[path = "../src/helper/conpty.rs"]
-+mod conpty;
-+
-+#[cfg(windows)]
-+fn main() {
-+    use std::time::{Duration, Instant};
-+    let env: Vec<(Vec<u8>, Vec<u8>)> = std::env::vars().map(|(k, v)| (k.into_bytes(), v.into_bytes())).collect();
-+    let args: Vec<Vec<u8>> = vec![b"/q".to_vec()];
-+    let cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
-+    let cmd = conpty::Command {
-+        program: b"cmd.exe",
-+        argv0: b"cmd.exe",
-+        args: &args,
-+        cwd: cwd.as_bytes(),
-+        env: &env,
-+        size: winc_pty::protocol::Size { cols: 80, rows: 24, width: 640, height: 384 },
-+    };
-+    let pty = match conpty::Pty::spawn(&cmd) {
-+        Ok(p) => p,
-+        Err(e) => { println!("SPAWN ERROR: {e}"); std::process::exit(2) }
-+    };
-+    pty.resize(winc_pty::protocol::Size { cols: 100, rows: 30, width: 800, height: 480 });
-+    let start = Instant::now();
-+    std::thread::sleep(Duration::from_secs(3));
-+    let _ = pty.write(b"echo hi-from-pty\r");
-+    std::thread::sleep(Duration::from_secs(2));
-+    let _ = pty.write(b"cd\r");
-+    std::thread::sleep(Duration::from_secs(2));
-+    let _ = pty.write(b"exit 7\r");
-+    let mut out = Vec::new();
-+    let mut buf = [0u8; 4096];
-+    loop {
-+        match pty.read(&mut buf) {
-+            Ok(0) => {}
-+            Ok(n) => out.extend_from_slice(&buf[..n]),
-+            Err(_) => {}
-+        }
-+        if let Some(code) = pty.try_wait() {
-+            while let Ok(n) = pty.read(&mut buf) { if n == 0 { break } out.extend_from_slice(&buf[..n]) }
-+            println!("EXIT CODE: {code}");
-+            break;
-+        }
-+        if start.elapsed() > Duration::from_secs(30) { println!("TIMEOUT"); break }
-+        conpty::wait(Some(Duration::from_millis(100)));
-+    }
-+    println!("OUTPUT ({} bytes): {:?}", out.len(), String::from_utf8_lossy(&out));
-+}
-+#[cfg(not(windows))]
-+fn main() {}
 diff --git a/crates/winc-pty/src/helper/conpty.rs b/crates/winc-pty/src/helper/conpty.rs
 index 494683b..3ab0659 100644
 --- a/crates/winc-pty/src/helper/conpty.rs
@@ -639,277 +969,6 @@ index 494683b..3ab0659 100644
  /// 进程 `process` 退出时唤醒事件循环。
  fn watch_exit(process: &OwnedHandle) {
      // 复制句柄：调用方可能在等完之前丢弃 `Pty`，复制出的句柄由本线程持有到等待结束。
-diff --git a/crates/winc-pty/src/helper/conpty/winpty.rs b/crates/winc-pty/src/helper/conpty/winpty.rs
-new file mode 100644
-index 0000000..cdfdac1
---- /dev/null
-+++ b/crates/winc-pty/src/helper/conpty/winpty.rs
-@@ -0,0 +1,265 @@
-+//! Windows 8.1 等没有 ConPTY 的系统上的伪终端：winpty（`winpty.dll` + `winpty-agent.exe`）。
-+//!
-+//! 只在系统没有 `CreatePseudoConsole`（Windows 10 1809 以前）时使用，或者环境变量
-+//! `WINC_WINPTY=1` 强制使用。两个文件放在 `winc-pty.exe` 旁边，运行时加载；没有时返回
-+//! `Unsupported`，行为与原来相同。
-+//!
-+//! winpty 在一个隐藏的控制台里运行 shell，由代理进程把控制台的内容翻译成 VT 序列写进命名管道；
-+//! 输入同样经命名管道送给代理。这里把两个命名管道打开成普通的文件，交给与 ConPTY 相同的读写线程。
-+
-+use std::ffi::c_void;
-+use std::fs::{File, OpenOptions};
-+use std::io;
-+use std::os::windows::ffi::OsStrExt;
-+use std::os::windows::io::{FromRawHandle, OwnedHandle};
-+use std::sync::OnceLock;
-+
-+use windows_sys::Win32::Foundation::HANDLE;
-+use windows_sys::Win32::System::LibraryLoader::{
-+    GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
-+};
-+
-+type Err = *mut c_void;
-+type ConfigNew = unsafe extern "C" fn(u64, *mut Err) -> *mut c_void;
-+type ConfigFree = unsafe extern "C" fn(*mut c_void);
-+type ConfigSetSize = unsafe extern "C" fn(*mut c_void, i32, i32);
-+type ConfigSetMouse = unsafe extern "C" fn(*mut c_void, i32);
-+type Open = unsafe extern "C" fn(*const c_void, *mut Err) -> *mut c_void;
-+type Name = unsafe extern "C" fn(*mut c_void) -> *const u16;
-+type SpawnConfigNew =
-+    unsafe extern "C" fn(u64, *const u16, *const u16, *const u16, *const u16, *mut Err) -> *mut c_void;
-+type Spawn = unsafe extern "C" fn(
-+    *mut c_void,
-+    *const c_void,
-+    *mut HANDLE,
-+    *mut HANDLE,
-+    *mut u32,
-+    *mut Err,
-+) -> i32;
-+type SetSize = unsafe extern "C" fn(*mut c_void, i32, i32, *mut Err) -> i32;
-+type Free = unsafe extern "C" fn(*mut c_void);
-+type ErrorMsg = unsafe extern "C" fn(Err) -> *const u16;
-+type ErrorFree = unsafe extern "C" fn(Err);
-+
-+const WINPTY_MOUSE_MODE_NONE: i32 = 0;
-+const WINPTY_SPAWN_FLAG_AUTO_SHUTDOWN: u64 = 1;
-+
-+/// `winpty.dll` 里用到的函数。
-+pub(super) struct Lib {
-+    config_new: ConfigNew,
-+    config_free: ConfigFree,
-+    config_set_initial_size: ConfigSetSize,
-+    config_set_mouse_mode: ConfigSetMouse,
-+    open: Open,
-+    conin_name: Name,
-+    conout_name: Name,
-+    spawn_config_new: SpawnConfigNew,
-+    spawn_config_free: ConfigFree,
-+    spawn: Spawn,
-+    set_size: SetSize,
-+    free: Free,
-+    error_msg: ErrorMsg,
-+    error_free: ErrorFree,
-+}
-+
-+// SAFETY: 只有函数指针，函数本身可以在任何线程调用。
-+unsafe impl Send for Lib {}
-+// SAFETY: 同上。
-+unsafe impl Sync for Lib {}
-+
-+/// 是否强制使用 winpty（用于在 Windows 10 上排查）。
-+pub(super) fn forced() -> bool {
-+    std::env::var_os("WINC_WINPTY").is_some_and(|value| value == "1")
-+}
-+
-+/// 加载 `winc-pty` 旁边的 `winpty.dll`；没有它或 `winpty-agent.exe` 时返回 `None`。
-+pub(super) fn lib() -> Option<&'static Lib> {
-+    static LIB: OnceLock<Option<Lib>> = OnceLock::new();
-+    LIB.get_or_init(load).as_ref()
-+}
-+
-+#[allow(clippy::missing_transmute_annotations)]
-+fn load() -> Option<Lib> {
-+    let exe = std::env::current_exe().ok()?;
-+    let dir = exe.parent()?;
-+    let library = dir.join("winpty.dll");
-+    if !library.is_file() || !dir.join("winpty-agent.exe").is_file() {
-+        return None;
-+    }
-+    let path: Vec<u16> = library.as_os_str().encode_wide().chain([0]).collect();
-+    // SAFETY: 完整路径、以 NUL 结尾；只在库所在目录和系统目录里找依赖。模块不释放。
-+    let module = unsafe {
-+        LoadLibraryExW(
-+            path.as_ptr(),
-+            std::ptr::null_mut(),
-+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
-+        )
-+    };
-+    if module.is_null() {
-+        return None;
-+    }
-+    macro_rules! get {
-+        ($name:literal) => {
-+            // SAFETY: 模块有效，名字以 NUL 结尾；签名见 winpty 0.4 的 `winpty.h`。
-+            unsafe { std::mem::transmute(GetProcAddress(module, $name.as_ptr().cast())?) }
-+        };
-+    }
-+    Some(Lib {
-+        config_new: get!(c"winpty_config_new"),
-+        config_free: get!(c"winpty_config_free"),
-+        config_set_initial_size: get!(c"winpty_config_set_initial_size"),
-+        config_set_mouse_mode: get!(c"winpty_config_set_mouse_mode"),
-+        open: get!(c"winpty_open"),
-+        conin_name: get!(c"winpty_conin_name"),
-+        conout_name: get!(c"winpty_conout_name"),
-+        spawn_config_new: get!(c"winpty_spawn_config_new"),
-+        spawn_config_free: get!(c"winpty_spawn_config_free"),
-+        spawn: get!(c"winpty_spawn"),
-+        set_size: get!(c"winpty_set_size"),
-+        free: get!(c"winpty_free"),
-+        error_msg: get!(c"winpty_error_msg"),
-+        error_free: get!(c"winpty_error_free"),
-+    })
-+}
-+
-+/// 新建好的 winpty 终端。
-+pub(super) struct Spawned {
-+    /// winpty 句柄（`winpty_t*`），以整数保存，与 `HPCON` 放在同一个位置。
-+    pub(super) handle: isize,
-+    pub(super) input: File,
-+    pub(super) output: File,
-+    pub(super) process: OwnedHandle,
-+}
-+
-+impl Lib {
-+    /// 取 winpty 的错误信息并释放它。
-+    unsafe fn error(&self, err: Err, what: &str) -> io::Error {
-+        if err.is_null() {
-+            return io::Error::other(format!("winpty: {what}"));
-+        }
-+        // SAFETY: `err` 由 winpty 返回、尚未释放；消息在释放前有效。
-+        let message = unsafe {
-+            let msg = (self.error_msg)(err);
-+            let text = if msg.is_null() { String::new() } else { from_wide(msg) };
-+            (self.error_free)(err);
-+            text
-+        };
-+        io::Error::other(format!("winpty: {what}: {message}"))
-+    }
-+
-+    /// 建终端并在其中启动进程。`line`、`cwd`、`env` 都是以 NUL 结尾的 UTF-16。
-+    pub(super) fn spawn(
-+        &self,
-+        cols: i32,
-+        rows: i32,
-+        line: &[u16],
-+        cwd: &[u16],
-+        env: &[u16],
-+    ) -> io::Result<Spawned> {
-+        // SAFETY: 按 `winpty.h` 的约定调用；出错时各对象都释放。
-+        unsafe {
-+            let mut err: Err = std::ptr::null_mut();
-+            let config = (self.config_new)(0, &mut err);
-+            if config.is_null() {
-+                return Err(self.error(err, "config"));
-+            }
-+            (self.config_set_initial_size)(config, cols.max(1), rows.max(1));
-+            (self.config_set_mouse_mode)(config, WINPTY_MOUSE_MODE_NONE);
-+            let mut err: Err = std::ptr::null_mut();
-+            let wp = (self.open)(config, &mut err);
-+            (self.config_free)(config);
-+            if wp.is_null() {
-+                return Err(self.error(err, "无法启动 winpty-agent"));
-+            }
-+            let opened = (|| -> io::Result<(File, File)> {
-+                let conin = from_wide((self.conin_name)(wp));
-+                let conout = from_wide((self.conout_name)(wp));
-+                let input = OpenOptions::new().write(true).open(&conin)?;
-+                let output = OpenOptions::new().read(true).open(&conout)?;
-+                Ok((input, output))
-+            })();
-+            let (input, output) = match opened {
-+                Ok(pair) => pair,
-+                Err(error) => {
-+                    (self.free)(wp);
-+                    return Err(error);
-+                }
-+            };
-+            let mut err: Err = std::ptr::null_mut();
-+            let spawn_config = (self.spawn_config_new)(
-+                WINPTY_SPAWN_FLAG_AUTO_SHUTDOWN,
-+                std::ptr::null(),
-+                line.as_ptr(),
-+                cwd.as_ptr(),
-+                env.as_ptr(),
-+                &mut err,
-+            );
-+            if spawn_config.is_null() {
-+                (self.free)(wp);
-+                return Err(self.error(err, "spawn config"));
-+            }
-+            let mut process: HANDLE = std::ptr::null_mut();
-+            let mut create_error = 0u32;
-+            let mut err: Err = std::ptr::null_mut();
-+            let ok = (self.spawn)(
-+                wp,
-+                spawn_config,
-+                &mut process,
-+                std::ptr::null_mut(),
-+                &mut create_error,
-+                &mut err,
-+            );
-+            (self.spawn_config_free)(spawn_config);
-+            if ok == 0 || process.is_null() {
-+                (self.free)(wp);
-+                if create_error != 0 {
-+                    if !err.is_null() {
-+                        (self.error_free)(err);
-+                    }
-+                    return Err(io::Error::from_raw_os_error(create_error as i32));
-+                }
-+                return Err(self.error(err, "无法启动进程"));
-+            }
-+            Ok(Spawned {
-+                handle: wp as isize,
-+                input,
-+                output,
-+                process: OwnedHandle::from_raw_handle(process),
-+            })
-+        }
-+    }
-+
-+    /// 改尺寸。
-+    ///
-+    /// # Safety
-+    ///
-+    /// `handle` 必须是 [`Self::spawn`] 返回、尚未释放的句柄。
-+    pub(super) unsafe fn resize(&self, handle: isize, cols: i32, rows: i32) {
-+        // SAFETY: 调用方保证句柄有效；不要错误对象。
-+        unsafe { (self.set_size)(handle as *mut c_void, cols.max(1), rows.max(1), std::ptr::null_mut()) };
-+    }
-+
-+    /// 释放终端：代理进程退出，连着控制台的进程随之收到关闭通知，输出管道关闭。
-+    ///
-+    /// # Safety
-+    ///
-+    /// `handle` 必须是 [`Self::spawn`] 返回、尚未释放的句柄，之后不再使用。
-+    pub(super) unsafe fn close(&self, handle: isize) {
-+        // SAFETY: 调用方保证。
-+        unsafe { (self.free)(handle as *mut c_void) };
-+    }
-+}
-+
-+/// 把以 NUL 结尾的 UTF-16 字符串转成 `String`。
-+unsafe fn from_wide(ptr: *const u16) -> String {
-+    if ptr.is_null() {
-+        return String::new();
-+    }
-+    let mut len = 0;
-+    // SAFETY: 调用方保证以 NUL 结尾。
-+    while unsafe { *ptr.add(len) } != 0 {
-+        len += 1;
-+    }
-+    // SAFETY: 上面数过的 `len` 个元素都可读。
-+    String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(ptr, len) })
-+}
 diff --git a/crates/winc/build.rs b/crates/winc/build.rs
 index 8b7823c..c8223c2 100644
 --- a/crates/winc/build.rs

@@ -224,7 +224,7 @@ fn read(path: &Path, listed: &Listed) -> Option<Vec<u8>> {
 ///
 /// 这个构建没有更新通道、下载失败或内容不对时返回给用户看的原因。
 fn download(listed: &Listed) -> Result<Vec<u8>, String> {
-    let channels = crate::update_source::channels();
+    let channels = crate::update_source::server_channels();
     let url =
         server_url(channels, &listed.system).ok_or_else(|| t!("workspace-remote-no-server"))?;
     let content = crate::web::fetch(&url, DOWNLOAD_TIMEOUT, Some(listed.size))

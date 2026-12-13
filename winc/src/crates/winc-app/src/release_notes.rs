@@ -10,8 +10,7 @@ use winc_i18n::Locale;
 #[cfg(test)]
 mod tests;
 
-// 更新日志、下载页和更新日志页的地址都由 `crate::update_source` 中的更新地址得出；
-// 更新地址暂时留空，留空时这些地址都为 `None`。
+// 更新日志、下载页和更新日志页的地址都在 `crate::update_source` 中集中设置。
 
 /// 请求更新日志的等待上限（秒），与请求 appcast 的上限相同：两者是同一站点上大小相近的文件。
 const TIMEOUT: u64 = 15;
@@ -32,35 +31,30 @@ pub enum Scope {
     Since(Option<String>),
 }
 
-/// 返回语言 `locale` 的更新日志的地址；没有设置更新地址时返回 `None`。
+/// 返回语言 `locale` 的更新日志的地址；没有设置更新日志目录时返回 `None`。
 pub(crate) fn url(locale: Locale) -> Option<String> {
-    let base = crate::update_source::base()?;
+    let base = crate::update_source::notes_base()?;
     let file = match locale {
         Locale::ZhCn => "zh-cn.md",
         Locale::EnUs => "en.md",
     };
-    Some(format!("{base}/releases/notes/{file}"))
+    Some(format!("{base}/{file}"))
 }
 
-/// 返回语言 `locale` 的下载页地址：不由应用自己更新的安装从这里取得新版本。没有设置更新地址时
-/// 返回 `None`。
+/// 返回下载页地址：不由应用自己更新的安装（便携版）从这里取得新版本。没有设置时返回 `None`。
 #[cfg_attr(target_os = "macos", allow(dead_code))]
-pub(crate) fn downloads(locale: Locale) -> Option<String> {
-    let base = crate::update_source::base()?;
-    Some(match locale {
-        Locale::ZhCn => format!("{base}/zh-cn/downloads"),
-        Locale::EnUs => format!("{base}/downloads"),
-    })
+pub(crate) fn downloads(_locale: Locale) -> Option<String> {
+    crate::update_source::downloads().map(str::to_owned)
 }
 
-/// 返回语言 `locale` 的、在浏览器中查看完整更新日志的页面地址；没有设置更新地址时返回 `None`。
-pub(crate) fn page(locale: Locale) -> Option<String> {
-    downloads(locale).map(|downloads| format!("{downloads}#changelog"))
+/// 返回在浏览器中查看完整更新日志的页面地址；没有设置时返回 `None`。
+pub(crate) fn page(_locale: Locale) -> Option<String> {
+    crate::update_source::notes_page().map(str::to_owned)
 }
 
-/// 是否设置了更新地址（可以读取更新日志）。
+/// 是否设置了更新日志地址（可以读取更新日志）。
 pub(crate) fn available() -> bool {
-    crate::update_source::base().is_some()
+    crate::update_source::notes_base().is_some()
 }
 
 /// 取回语言 `locale` 的更新日志，返回其中 `scope` 范围内各版的 Markdown；`missing` 见
@@ -72,7 +66,7 @@ pub(crate) fn load(locale: Locale, scope: &Scope, missing: &str) -> Option<Strin
     let url = url(locale)?;
     let bytes = crate::web::fetch(&url, TIMEOUT, Some(MAX_LENGTH as u64)).ok()?;
     let text = std::str::from_utf8(&bytes).ok()?;
-    select(text, scope, winc_version::VERSION, missing)
+    select(text, scope, crate::update_source::current_version(), missing)
 }
 
 /// 返回更新日志 `text` 中 `scope` 范围内各版的 Markdown，`current` 是当前版本。

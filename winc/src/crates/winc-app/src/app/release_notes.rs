@@ -26,7 +26,7 @@ impl App {
     /// 状态为空（第一次运行）时不提示，改为开始首次设置：开始页只显示「首次设置」，直到用户
     /// 点击「完成」。版本与上次运行时相同或更旧时不提示。
     pub(crate) fn note_version(&mut self) {
-        let current = winc_version::VERSION;
+        let current = crate::update_source::current_version();
         let previous = self.state.version.clone();
         if previous.as_deref() == Some(current) {
             return;
@@ -57,7 +57,7 @@ impl App {
             NoticeKind::Done,
             t!(
                 "workspace-release-notes-updated",
-                version = winc_version::VERSION
+                version = crate::update_source::current_version()
             ),
             NoticeAction::ReleaseNotes(previous),
         );
@@ -84,7 +84,7 @@ impl App {
             return;
         };
         let locale = winc_i18n::locale();
-        let current = winc_version::VERSION;
+        let current = crate::update_source::current_version();
         let missing = t!("workspace-release-notes-missing", version = current);
         winc_editor::background::spawn_blocking(move || {
             let notes = release_notes::load(locale, &scope, &missing);

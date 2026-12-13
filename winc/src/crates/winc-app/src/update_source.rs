@@ -1,53 +1,82 @@
-//! 更新地址，暂时留空，以后可填自己的。
+//! 更新地址：Win8.1 版从 GitHub 仓库 `ayanamiren/win81-ports` 取更新。
 //!
 //! Win8.1 版不使用官方的更新地址：官方发布的版本在 Windows 8.1 上打不开。所有与更新有关的地址
-//! 都集中在这一个文件里，留空时：不检查更新、不读取更新日志、不打开下载页，相关入口隐藏或提示
-//! 「此版本未设置更新地址」，不会发出任何网络请求。
+//! 都集中在这一个文件里：
 //!
-//! 以后要启用，在下面填上自己的地址即可（也可以在构建时用环境变量覆盖）：
-//! - [`UPDATE_BASE`]：发布站点的根地址，例如 `https://example.com`。更新日志取
-//!   `{UPDATE_BASE}/releases/notes/zh-cn.md`（英文为 `en.md`），下载页为
-//!   `{UPDATE_BASE}/downloads`（中文为 `{UPDATE_BASE}/zh-cn/downloads`），完整更新日志页为下载页
-//!   加 `#changelog`。
-//! - [`UPDATE_CHANNELS`]：更新通道，写法为 `名称=地址`，多个用空格分隔，例如
-//!   `stable=https://example.com/releases/stable/`；远端主机的服务进程也从第一个通道下载。
-//! - [`UPDATE_PUBLIC_KEY`]：用来验证更新包签名的 EdDSA 公钥。通道和公钥都填了才会检查更新。
+//! - [`UPDATE_CHANNELS`]：appcast 所在的目录，写法为 `名称=地址`，多个用空格分隔。appcast 文件为
+//!   `{地址}/appcast-windows.xml`，放在仓库的 `updates/winc/` 下，经 raw.githubusercontent.com 读取；
+//!   appcast 末尾有 EdDSA 签名，用 [`UPDATE_PUBLIC_KEY`] 核对。通道和公钥都填了才会检查更新。
+//! - [`UPDATE_PUBLIC_KEY`]：用来验证 appcast 和更新包签名的 Ed25519 公钥（base64）。
+//! - [`NOTES_BASE`]：更新日志所在目录，取 `{NOTES_BASE}/zh-cn.md`（英文为 `en.md`）。
+//! - [`DOWNLOADS`]：下载页，便携版发现新版本时打开这里手动下载（GitHub Releases）。
+//! - [`NOTES_PAGE`]：在浏览器中查看完整更新日志的页面。
+//!
+//! 便携版只提醒、不自动替换自身（见 `crate::updates::Delivery::Download`）。Win8.1 版的版本号为
+//! `{上游版本}-win81.{WIN81_BUILD}`，例如 `0.2.991-win81.1`；对应的 Release 标签为
+//! `winc-v0.2.991-win81.1`。
+//!
+//! 每一项都可以改成空字符串来关闭；也可以在构建时用对应的 `WINC_*` 环境变量覆盖。
 
-// 更新地址，暂时留空，以后可填自己的。
-pub(crate) const UPDATE_BASE: &str = "";
-// 更新通道，暂时留空，以后可填自己的。
-pub(crate) const UPDATE_CHANNELS: &str = "";
-// 更新包签名公钥，暂时留空，以后可填自己的。
-pub(crate) const UPDATE_PUBLIC_KEY: &str = "";
+/// 更新通道（appcast 所在目录）。
+pub(crate) const UPDATE_CHANNELS: &str =
+    "stable=https://raw.githubusercontent.com/ayanamiren/win81-ports/main/updates/winc";
+/// 更新包签名公钥（Ed25519，base64）。
+pub(crate) const UPDATE_PUBLIC_KEY: &str = "qhqo14rX7m95fFwZc7RzUTFFFPuqlYdPxBNxPpFfAzA=";
+/// 更新日志目录。
+pub(crate) const NOTES_BASE: &str =
+    "https://raw.githubusercontent.com/ayanamiren/win81-ports/main/updates/winc/notes";
+/// 下载页。
+pub(crate) const DOWNLOADS: &str = "https://github.com/ayanamiren/win81-ports/releases";
+/// 完整更新日志页。
+pub(crate) const NOTES_PAGE: &str =
+    "https://github.com/ayanamiren/win81-ports/blob/main/updates/winc/notes/zh-cn.md";
+/// Win8.1 版在同一个上游版本上的第几次发布；每发一次新的 Win8.1 版加一。
+pub(crate) const WIN81_BUILD: u32 = 1;
 
-/// 返回发布站点的根地址（去掉末尾的 `/`）；没有设置时返回 `None`。
-///
-/// 构建时的环境变量 `WINC_UPDATE_BASE` 优先于 [`UPDATE_BASE`]。
-pub(crate) fn base() -> Option<&'static str> {
-    let base = option_env!("WINC_UPDATE_BASE")
-        .unwrap_or(UPDATE_BASE)
-        .trim()
-        .trim_end_matches('/');
-    (!base.is_empty()).then_some(base)
+/// 去掉首尾空白和末尾的 `/`；为空时返回 `None`。
+fn non_empty(value: &'static str) -> Option<&'static str> {
+    let value = value.trim().trim_end_matches('/');
+    (!value.is_empty()).then_some(value)
 }
 
-/// 返回更新通道；没有设置时为空字符串。
-///
-/// 构建时的环境变量 `WINC_UPDATE_CHANNELS` 优先于 [`UPDATE_CHANNELS`]。
+/// 返回更新通道；没有设置时为空字符串。`WINC_UPDATE_CHANNELS` 优先。
 pub(crate) fn channels() -> &'static str {
     option_env!("WINC_UPDATE_CHANNELS")
         .unwrap_or(UPDATE_CHANNELS)
         .trim()
 }
 
-/// 返回更新包签名公钥；没有设置时返回 `None`。
-///
-/// 构建时的环境变量 `WINC_UPDATE_PUBLIC_KEY` 优先于 [`UPDATE_PUBLIC_KEY`]。
+/// 远端主机服务进程（winc-server）的下载通道。Win8.1 仓库不发布服务进程，留空：远端功能
+/// 照常提示这个构建没有服务进程，不会到更新仓库里下载不存在的文件。
+#[allow(dead_code)]
+pub(crate) fn server_channels() -> &'static str {
+    option_env!("WINC_SERVER_CHANNELS").unwrap_or("").trim()
+}
+
+/// 返回更新包签名公钥；没有设置时返回 `None`。`WINC_UPDATE_PUBLIC_KEY` 优先。
 pub(crate) fn public_key() -> Option<&'static str> {
-    let key = option_env!("WINC_UPDATE_PUBLIC_KEY")
-        .unwrap_or(UPDATE_PUBLIC_KEY)
-        .trim();
-    (!key.is_empty()).then_some(key)
+    non_empty(option_env!("WINC_UPDATE_PUBLIC_KEY").unwrap_or(UPDATE_PUBLIC_KEY))
+}
+
+/// 更新日志目录；没有设置时返回 `None`。`WINC_UPDATE_NOTES` 优先。
+pub(crate) fn notes_base() -> Option<&'static str> {
+    non_empty(option_env!("WINC_UPDATE_NOTES").unwrap_or(NOTES_BASE))
+}
+
+/// 下载页；没有设置时返回 `None`。`WINC_UPDATE_DOWNLOADS` 优先。
+pub(crate) fn downloads() -> Option<&'static str> {
+    non_empty(option_env!("WINC_UPDATE_DOWNLOADS").unwrap_or(DOWNLOADS))
+}
+
+/// 完整更新日志页；没有设置时返回 `None`。`WINC_UPDATE_NOTES_PAGE` 优先。
+pub(crate) fn notes_page() -> Option<&'static str> {
+    non_empty(option_env!("WINC_UPDATE_NOTES_PAGE").unwrap_or(NOTES_PAGE))
+}
+
+/// 用来和 appcast 比较的当前版本：`{上游版本}-win81.{WIN81_BUILD}`。
+pub(crate) fn current_version() -> &'static str {
+    static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    VERSION.get_or_init(|| format!("{}-win81.{WIN81_BUILD}", winc_version::VERSION))
 }
 
 /// 没有设置更新地址时显示的提示。

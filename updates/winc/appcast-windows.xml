@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Winc for Windows 8.1</title>
+    <link>https://github.com/ayanamiren/win81-ports/releases</link>
+    <item>
+      <title>0.2.991-win81.1</title>
+      <sparkle:version>0.2.991-win81.1</sparkle:version>
+      <sparkle:shortVersionString>0.2.991-win81.1</sparkle:shortVersionString>
+      <pubDate>Sun, 13 Dec 2026 18:53:12 +0000</pubDate>
+      <link>https://github.com/ayanamiren/win81-ports/releases/tag/winc-v0.2.991-win81.1</link>
+      <enclosure url="https://github.com/ayanamiren/win81-ports/releases/download/winc-v0.2.991-win81.1/winc-win81-x64.zip" sparkle:os="windows" arch="x86_64" length="11090828" type="application/zip" sparkle:edSignature="Ho/ZQxolKNGpxJeblLOWL8rw8eRK4m4jr08DWai4/mHZTl6E52P5II0TdYVl5tmshIpfEN5n3aepCa2yY3i+Ag=="/>
+    </item>
+  </channel>
+</rss>
+<!-- sparkle-signatures:
+edSignature: jHUC5LQeSUGkFdA65EcMNeVenHewvSliYYGmlwTcwtzUchSSvd7WxgAR5h8rr7WpcNPbbGscSHm1vD490S+6AA==
+length: 929
+-->

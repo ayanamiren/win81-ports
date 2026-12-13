@@ -22,7 +22,7 @@ fn main() {
         std::fs::write(
             &rc,
             format!(
-                "1 ICON \"{}\"\n1 VERSIONINFO\nBEGIN\n BLOCK \"StringFileInfo\"\n BEGIN\n  BLOCK \"040904B0\"\n  BEGIN\n   VALUE \"ProductName\", \"Zero Terminal\"\n   VALUE \"FileDescription\", \"Zero Terminal\"\n  END\n END\n BLOCK \"VarFileInfo\"\n BEGIN\n  VALUE \"Translation\", 0x409, 1200\n END\nEND\n",
+                "1 ICON \"{}\"\n1 VERSIONINFO\nBEGIN\n BLOCK \"StringFileInfo\"\n BEGIN\n  BLOCK \"040904B0\"\n  BEGIN\n   VALUE \"ProductName\", \"Zero Terminal\"\n   VALUE \"FileDescription\", \"Zero Terminal\"\n   VALUE \"ProductVersion\", \"0.0.1-win81.1 (Windows 8.1 build)\"\n  END\n END\n BLOCK \"VarFileInfo\"\n BEGIN\n  VALUE \"Translation\", 0x409, 1200\n END\nEND\n",
                 ico.display().to_string().replace('\\', "/")
             ),
         )
