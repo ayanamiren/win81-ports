@@ -1,0 +1,294 @@
+//! Windows 上交由系统的操作，读取的系统设置，任务栏的跳转列表，在文件管理器中显示文件，
+//! 文件对话框的拥有者，按屏幕刷新绘制动画的显示链接，启动时的窗口遮蔽，以及文件拖进拖出时的
+//! 鼠标位置、鼠标下的窗口和系统拖放。
+
+mod browser;
+mod cloak;
+mod corners;
+mod display_link;
+// 测试中以 `TreeState::dragged_out` 代替系统的拖放。
+#[cfg_attr(test, allow(dead_code))]
+mod drag;
+mod file_dialog;
+mod jump_list;
+mod pointer;
+mod reveal;
+mod touch;
+
+pub(crate) use browser::open_in_browser;
+pub use cloak::{set_cloaked, show_cloaked};
+pub use corners::{corner_radius, keep_shadow, request_round_corners};
+pub use display_link::DisplayLink;
+#[cfg_attr(test, allow(unused_imports))]
+pub use drag::drag_files;
+pub use file_dialog::{DialogOwner, MainWindow, raise_file_dialog};
+pub use jump_list::sync_jump_list;
+pub use pointer::{mouse_location, topmost_at_cursor};
+pub use reveal::reveal_in_file_manager;
+pub use touch::{WindowHitTest, WindowInput};
+
+use std::io;
+use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
+
+use windows_sys::Win32::UI::Shell::{
+    FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING,
+    SHFILEOPSTRUCTW, SHFileOperationW,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES, SystemParametersInfoW,
+};
+
+/// 系统设置中鼠标滚轮一格滚动的行数（竖直）和字符数（横向）。
+///
+/// 行数设置为一次滚动一屏时为 `None`；读取失败时取系统默认值 3。
+#[allow(unsafe_code)] // SystemParametersInfoW
+pub fn wheel_scroll_amounts() -> (Option<u32>, u32) {
+    /// `WHEEL_PAGESCROLL`（`<winuser.h>`）：一次滚动一屏。
+    const PAGE: u32 = u32::MAX;
+    let read = |action| {
+        let mut value: u32 = 3;
+        // SAFETY: 这两项设置向 `pvparam` 指向的位置写入一个 `u32`，`value` 在调用期间有效。
+        let ok = unsafe { SystemParametersInfoW(action, 0, (&raw mut value).cast(), 0) };
+        if ok != 0 { value } else { 3 }
+    };
+    let lines = read(SPI_GETWHEELSCROLLLINES);
+    (
+        (lines != PAGE).then_some(lines),
+        read(SPI_GETWHEELSCROLLCHARS),
+    )
+}
+
+/// 把文件或目录 `path` 移到回收站。
+///
+/// 放不进回收站的项（太大、在网络位置上）由系统先询问是否彻底删除，不会直接删除；用户在询问时
+/// 取消也算失败。
+///
+/// # Errors
+///
+/// 系统没能移动（文件正被占用、没有权限等）或用户取消时返回 `io::Error`。
+#[allow(unsafe_code)] // SHFileOperationW
+pub fn move_to_recycle_bin(path: &Path) -> io::Result<()> {
+    let path = std::path::absolute(path)?;
+    // 可以一次给多个路径：各以 NUL 结尾，最后再多一个 NUL。
+    let from: Vec<u16> = path.as_os_str().encode_wide().chain([0, 0]).collect();
+    let mut operation = SHFILEOPSTRUCTW {
+        hwnd: std::ptr::null_mut(),
+        wFunc: FO_DELETE,
+        pFrom: from.as_ptr(),
+        pTo: std::ptr::null(),
+        fFlags: (FOF_ALLOWUNDO
+            | FOF_NOCONFIRMATION
+            | FOF_NOERRORUI
+            | FOF_SILENT
+            | FOF_WANTNUKEWARNING) as u16,
+        fAnyOperationsAborted: 0,
+        hNameMappings: std::ptr::null_mut(),
+        lpszProgressTitle: std::ptr::null(),
+    };
+    // SAFETY: `operation` 中的指针指向本函数中有效的缓冲区（`from` 以两个 NUL 结尾），其余为空；
+    // 调用同步完成，返回后不再使用这些指针。
+    let code = unsafe { SHFileOperationW(&mut operation) };
+    if operation.fAnyOperationsAborted != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            winc_i18n::t!("common-trash-cancelled"),
+        ));
+    }
+    if code != 0 {
+        // 返回的是外壳自己的错误码（`DE_*`），与系统错误码部分重合，只用于说明。
+        return Err(io::Error::other(winc_i18n::t!(
+            "common-trash-failed-code",
+            code = format!("0x{code:X}")
+        )));
+    }
+    Ok(())
+}
+
+/// 终端能不能用：系统有 ConPTY（Windows 10 1809 起），或者程序旁边带着 winpty
+/// （`winpty.dll` 和 `winpty-agent.exe`，Windows 8.1 等旧系统上由 winc-pty 使用）。
+pub fn has_conpty() -> bool {
+    has_system_conpty() || has_winpty()
+}
+
+/// 程序目录里是否带着 winpty。
+fn has_winpty() -> bool {
+    std::env::current_exe().ok().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf)).is_some_and(
+        |dir| dir.join("winpty.dll").is_file() && dir.join("winpty-agent.exe").is_file(),
+    )
+}
+
+/// 系统有没有伪终端接口（ConPTY，Windows 10 1809 起才有）。
+#[allow(unsafe_code)] // GetModuleHandleW、GetProcAddress
+fn has_system_conpty() -> bool {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    let name: Vec<u16> = "kernel32.dll\0".encode_utf16().collect();
+    // SAFETY: `kernel32.dll` 在每个进程中都已加载；两个名字都以 NUL 结尾，只查函数在不在。
+    unsafe {
+        let module = GetModuleHandleW(name.as_ptr());
+        !module.is_null()
+            && GetProcAddress(module, c"CreatePseudoConsole".as_ptr().cast()).is_some()
+    }
+}
+
+/// 离开当前接上的控制台；没有接上控制台时没有效果。
+#[allow(unsafe_code)] // FreeConsole
+pub fn detach_console() {
+    use windows_sys::Win32::System::Console::FreeConsole;
+    // SAFETY: 没有参数；未接上控制台时调用失败，没有其他影响。
+    unsafe { FreeConsole() };
+}
+
+/// 允许进程 `pid` 把自己的窗口切到前台；本进程没有这项权限时没有效果。
+#[allow(unsafe_code)] // AllowSetForegroundWindow
+pub fn allow_foreground(pid: u32) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
+    // SAFETY: 只传入进程编号；调用失败时没有其他影响。
+    unsafe { AllowSetForegroundWindow(pid) };
+}
+
+/// 请系统把窗口 `window` 切到前台；本进程没有前台权限时系统拒绝，改为闪烁任务栏按钮。
+///
+/// 不模拟按键：系统把模拟的按键当作用户输入，输入不是发给本进程时，其他进程转让来的前台权限
+/// （见 [`allow_foreground`]）随之失效。
+#[allow(unsafe_code)] // SetForegroundWindow
+pub fn focus_window(window: &winit::window::Window) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(handle) = window.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    // SAFETY: 句柄属于仍然存活的 `window`；系统拒绝时返回 0，没有其他影响。
+    unsafe { SetForegroundWindow(handle.hwnd.get() as _) };
+}
+
+/// 从命令行启动时接上该命令行的控制台，之后的 `println!`、`eprintln!` 输出到该控制台；从图形
+/// 界面启动（没有父控制台）时什么也不做。
+///
+/// winc 是图形界面程序（`windows_subsystem = "windows"`），系统不会为它准备控制台。
+#[allow(unsafe_code)] // AttachConsole
+pub fn attach_console() {
+    use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+    // SAFETY: 只接上父进程的控制台，失败（没有父控制台）时没有效果。
+    unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
+/// 返回显示器 `monitor`（`HMONITOR`）可用区域的宽度和高度（物理像素）；读取失败时返回 `None`。
+///
+/// 可用区域是显示器减去任务栏等系统保留区域后的部分，最大化的窗口占满可用区域。
+pub fn work_size(monitor: isize) -> Option<(f64, f64)> {
+    let work = monitor_info(monitor as _)?.rcWork;
+    Some((
+        f64::from(work.right - work.left),
+        f64::from(work.bottom - work.top),
+    ))
+}
+
+/// 返回窗口 `window` 还原后外框左上角的位置（物理像素）：系统记录的还原位置；读取失败时返回
+/// `None`。
+///
+/// 记录的位置使用工作区坐标，与屏幕坐标相差窗口所在显示器上可用区域相对显示器的偏移（任务栏
+/// 在左侧或顶部时不为零），在此换成屏幕坐标。
+#[allow(unsafe_code)] // GetWindowPlacement、MonitorFromWindow
+pub fn normal_position(window: &winit::window::Window) -> Option<(f64, f64)> {
+    use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowPlacement, WINDOWPLACEMENT};
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else {
+        return None;
+    };
+    let hwnd = handle.hwnd.get() as _;
+    // SAFETY: `WINDOWPLACEMENT` 只含整数字段，全零是有效值。
+    let mut placement: WINDOWPLACEMENT = unsafe { std::mem::zeroed() };
+    placement.length = size_of::<WINDOWPLACEMENT>() as u32;
+    // SAFETY: 句柄属于仍然存活的 `window`；`placement` 是可写的栈变量，`length` 已按结构体
+    // 大小填写，失败时返回 0。
+    if unsafe { GetWindowPlacement(hwnd, &mut placement) } == 0 {
+        return None;
+    }
+    // SAFETY: 句柄属于仍然存活的 `window`；`MONITOR_DEFAULTTONEAREST` 总是返回一台显示器。
+    let info = monitor_info(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) })?;
+    let (normal, work, screen) = (placement.rcNormalPosition, info.rcWork, info.rcMonitor);
+    Some((
+        f64::from(normal.left + work.left - screen.left),
+        f64::from(normal.top + work.top - screen.top),
+    ))
+}
+
+/// 读取显示器 `monitor` 的范围和可用区域；读取失败时返回 `None`。
+#[allow(unsafe_code)] // GetMonitorInfoW
+fn monitor_info(
+    monitor: windows_sys::Win32::Graphics::Gdi::HMONITOR,
+) -> Option<windows_sys::Win32::Graphics::Gdi::MONITORINFO> {
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
+    // SAFETY: `MONITORINFO` 只含整数字段，全零是有效值。
+    let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
+    info.cbSize = size_of::<MONITORINFO>() as u32;
+    // SAFETY: `info` 是可写的栈变量，`cbSize` 已按结构体大小填写；句柄无效时调用失败并返回 0。
+    (unsafe { GetMonitorInfoW(monitor, &mut info) } != 0).then_some(info)
+}
+
+/// 窗口当前的 DPI（96 对应缩放系数 1）。
+///
+/// `GetDpiForWindow` 是 Windows 10 1607 才有的接口，静态导入会让程序在 Windows 8.1 上无法启动，
+/// 所以运行时取：没有时用 Windows 8.1 的 `GetDpiForMonitor`（shcore.dll，窗口所在显示器的有效
+/// DPI），再没有时用整个屏幕的 DPI（`GetDeviceCaps`）。
+#[allow(unsafe_code)] // GetProcAddress、LoadLibraryExW、GetDeviceCaps
+pub(crate) fn window_dpi(hwnd: windows_sys::Win32::Foundation::HWND) -> u32 {
+    use std::sync::OnceLock;
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetDC, GetDeviceCaps, LOGPIXELSX, MONITOR_DEFAULTTONEAREST, MonitorFromWindow, ReleaseDC,
+    };
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+    };
+    type ForWindow = unsafe extern "system" fn(windows_sys::Win32::Foundation::HWND) -> u32;
+    type ForMonitor = unsafe extern "system" fn(isize, i32, *mut u32, *mut u32) -> i32;
+    static FUNCS: OnceLock<(Option<ForWindow>, Option<ForMonitor>)> = OnceLock::new();
+    let (for_window, for_monitor) = *FUNCS.get_or_init(|| {
+        let user32: Vec<u16> = "user32.dll\0".encode_utf16().collect();
+        let shcore: Vec<u16> = "shcore.dll\0".encode_utf16().collect();
+        // SAFETY: 名字以 NUL 结尾；user32 已经加载，shcore 只从系统目录加载且不释放；函数签名见
+        // `GetDpiForWindow`、`GetDpiForMonitor` 的文档。
+        unsafe {
+            let module = GetModuleHandleW(user32.as_ptr());
+            let for_window = (!module.is_null())
+                .then(|| GetProcAddress(module, c"GetDpiForWindow".as_ptr().cast()))
+                .flatten()
+                .map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, ForWindow>(f));
+            let module = LoadLibraryExW(shcore.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+            let for_monitor = (!module.is_null())
+                .then(|| GetProcAddress(module, c"GetDpiForMonitor".as_ptr().cast()))
+                .flatten()
+                .map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, ForMonitor>(f));
+            (for_window, for_monitor)
+        }
+    });
+    // SAFETY: `hwnd` 由调用方保证是有效窗口；输出参数指向栈变量。
+    unsafe {
+        if let Some(f) = for_window {
+            let dpi = f(hwnd);
+            if dpi != 0 {
+                return dpi;
+            }
+        }
+        if let Some(f) = for_monitor {
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let (mut x, mut y) = (0u32, 0u32);
+            // 0 = MDT_EFFECTIVE_DPI
+            if !monitor.is_null() && f(monitor as isize, 0, &mut x, &mut y) >= 0 && x != 0 {
+                return x;
+            }
+        }
+        let dc = GetDC(std::ptr::null_mut());
+        if dc.is_null() {
+            return 96;
+        }
+        let dpi = GetDeviceCaps(dc, LOGPIXELSX as i32);
+        ReleaseDC(std::ptr::null_mut(), dc);
+        if dpi > 0 { dpi as u32 } else { 96 }
+    }
+}
