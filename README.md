@@ -5,6 +5,7 @@
 | 目录 | 上游 | 基于版本 | 说明 |
 |---|---|---|---|
 | `winc/` | [DEEIX-AI/Winc](https://github.com/DEEIX-AI/Winc)（GPL-3.0） | v0.2.991 | 代码编辑器：DPI 接口回退、无 ConPTY 时用 winpty 做内置终端、更新地址留空、MinGW 构建嵌入图标 |
+| `zeroterm/` | [zjl1985/zero-terminal](https://github.com/zjl1985/zero-terminal)（上游暂未发布许可证，暂按 MIT 对待，待上游发布后调整） | c2e5d487（v0.0.1） | 终端 / SSH 客户端：无 ConPTY 时用 winpty、增加 cmd、自动找 Git 自带的 ssh.exe、MinGW 构建嵌入图标 |
 | `codex/` | [openai/codex](https://github.com/openai/codex)（Apache-2.0） | rust-v0.177.3 | Codex CLI：8.1 控制台兼容（ANSI→控制台 API 转换）、Win10 专属函数的 8.1 替代实现、ConPTY→管道回退 |
 
 每个目录里：
