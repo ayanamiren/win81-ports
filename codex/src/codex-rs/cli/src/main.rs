@@ -1042,6 +1042,7 @@ mod win81 {
         fn win81_console_compat_init(simulate: c_int, debug: c_int, cb: ReportCb) -> c_int;
         fn win81_vt_translator_init() -> c_int;
         fn win81_vt_translator_reset();
+        fn win81_vt_wide_cells() -> c_int;
     }
 
     /// Restore colours / leave the emulated alternate screen (no-op unless translating).
@@ -1051,14 +1052,24 @@ mod win81 {
 
     /// Hosts that already understand ANSI escape sequences themselves.
     ///
-    /// win81 fix 4: ConEmu detection used to require ConEmuANSI=on exactly.
-    /// On the user's real Windows 8.1 + ConEmu the translator still ran and
-    /// every wide (Chinese) character was rendered twice, so treat the mere
-    /// presence of any ConEmu environment variable as "ConEmu is hosting us"
-    /// and let ConEmu do the ANSI rendering. ConEmu sets several of these in
-    /// every console it hosts (ConEmuPID/ConEmuServerPID/ConEmuWorkDir/...),
-    /// even when its ANSI option is off; ConEmuANSI itself may be "ON", "1",
-    /// "OFF" or unset depending on version/settings.
+    /// Only called once the console probe in win81_console_compat_init has
+    /// shown that stdout is a real console that rejects
+    /// ENABLE_VIRTUAL_TERMINAL_PROCESSING (Windows 8.1). On such a console
+    /// raw VT sequences only render if the host hooks the console writes
+    /// and interprets them itself: ConEmu and ANSICON do that.
+    ///
+    /// win81 fix 4:
+    /// - ConEmu detection used to require ConEmuANSI=on exactly. On the
+    ///   user's real Windows 8.1 + ConEmu the translator still ran and every
+    ///   wide (Chinese) character was rendered twice, so the presence of any
+    ///   ConEmu environment variable now counts as "ConEmu is hosting us".
+    /// - TERM_PROGRAM / WT_SESSION / ALACRITTY_WINDOW_ID / WEZTERM_PANE /
+    ///   MSYSTEM are no longer evidence. Terminals that set them but drive a
+    ///   hidden legacy console (Winc's built-in terminal with its winpty
+    ///   backend sets TERM_PROGRAM=winc; mintty + winpty sets MSYSTEM) only
+    ///   scrape the console screen, so raw VT showed up as garbage there.
+    ///   When stdout is a pipe instead (mintty without winpty) the probe
+    ///   never reports a legacy console and ANSI is written directly anyway.
     fn host_translates_ansi() -> bool {
         const CONEMU_VARS: &[&str] = &[
             "ConEmuPID",
@@ -1087,13 +1098,7 @@ mod win81 {
                 !v.is_empty() && !(*k == "ConEmuANSI" && v.eq_ignore_ascii_case("off"))
             })
         });
-        conemu
-            || std::env::var_os("ANSICON").is_some()
-            || std::env::var_os("MSYSTEM").is_some()
-            || std::env::var_os("TERM_PROGRAM").is_some()
-            || std::env::var_os("WT_SESSION").is_some()
-            || std::env::var_os("ALACRITTY_WINDOW_ID").is_some()
-            || std::env::var_os("WEZTERM_PANE").is_some()
+        conemu || std::env::var_os("ANSICON").is_some()
     }
 
     pub(crate) fn log_path() -> std::path::PathBuf {
@@ -1173,8 +1178,10 @@ mod win81 {
             };
             let enabled = translate && unsafe { win81_vt_translator_init() } != 0;
             append(&format!(
-                "     vt translator: {} (CODEX_WIN81_VT={mode:?}, ConEmuANSI={:?}, ConEmuPID={:?}, ConEmuServerPID={:?}, ConEmuWorkDir={:?}, ANSICON={}, MSYSTEM={})",
+                "     vt translator: {} wide_cells={} (CODEX_WIN81_VT={mode:?}, TERM_PROGRAM={:?}, ConEmuANSI={:?}, ConEmuPID={:?}, ConEmuServerPID={:?}, ConEmuWorkDir={:?}, ANSICON={}, MSYSTEM={})",
                 if enabled { "on (Win8.1 console API rendering)" } else { "off (ANSI passthrough)" },
+                unsafe { win81_vt_wide_cells() },
+                std::env::var("TERM_PROGRAM").ok(),
                 std::env::var("ConEmuANSI").ok(),
                 std::env::var("ConEmuPID").ok(),
                 std::env::var("ConEmuServerPID").ok(),

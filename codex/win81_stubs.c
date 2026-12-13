@@ -334,8 +334,13 @@ int win81_console_compat_init(int simulate, int debug, win81_report_cb cb) {
     DWORD mode = 0;
     if (out && out != INVALID_HANDLE_VALUE && real_GetConsoleMode(out, &mode)) {
         if (!(mode & 0x4) ) {
-            if (real_SetConsoleMode(out, mode | 0x4)) real_SetConsoleMode(out, mode);
-            else legacy = 1;
+            /* win81 fix 4: also read the mode back; only a console that really
+               keeps the VT bit counts as able to process ANSI itself */
+            DWORD back = 0;
+            if (real_SetConsoleMode(out, mode | 0x4)) {
+                if (!real_GetConsoleMode(out, &back) || !(back & 0x4)) legacy = 1;
+                real_SetConsoleMode(out, mode);
+            } else legacy = 1;
         }
     }
     if (simulate) legacy = 1;

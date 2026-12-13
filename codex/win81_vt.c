@@ -219,6 +219,16 @@ static void reverse_index(void) {
 #define COMMON_LVB_TRAILING_BYTE 0x0200
 #endif
 
+/*
+ * win81 fix 4: how many console cells a wide (CJK) character really takes.
+ * A Windows 8.1 conhost in a DBCS code page (936/932/949/950) gives it two
+ * cells; in other code pages (437, 65001, ...) the legacy console gives it
+ * only one.  The TUI lays text out assuming two, so measure it once at start
+ * (see probe_wide) and, when it is one, pad each wide character with a space
+ * so the following columns stay aligned.  CODEX_WIN81_WIDE=1/2 overrides.
+ */
+static int vt_wide = 2;
+
 static int cell_width(wchar_t c) {
     if (c < 0x0300) return 1;
     /* combining marks / ZWJ / variation selectors share the previous cell */
@@ -229,7 +239,7 @@ static int cell_width(wchar_t c) {
     if ((c <= 0x115F) || (c >= 0x2E80 && c <= 0xA4CF && c != 0x303F) || (c >= 0xAC00 && c <= 0xD7A3) ||
         (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFE30 && c <= 0xFE4F) || (c >= 0xFF00 && c <= 0xFF60) ||
         (c >= 0xFFE0 && c <= 0xFFE6))
-        return 2;
+        return vt_wide;
     if (c >= 0xDC00 && c <= 0xDFFF) return 0; /* low surrogate: counted with the high one */
     return 1;
 }
@@ -322,11 +332,31 @@ static void put_run(const wchar_t *s, int n) {
     }
 }
 
+static int is_wide_char(wchar_t c) {
+    int saved = vt_wide, r;
+    vt_wide = 2;
+    r = cell_width(c) == 2;
+    vt_wide = saved;
+    return r;
+}
+
 static void flush_text(void) {
-    if (vt.textlen) {
+    if (!vt.textlen) return;
+    if (vt_wide == 1) {
+        /* console draws CJK in one cell: add a space after each wide char so
+           the columns after it land where the TUI expects them */
+        wchar_t buf[512];
+        int b = 0;
+        for (int q = 0; q < vt.textlen; q++) {
+            if (b > (int)(sizeof buf / sizeof buf[0]) - 2) { put_run(buf, b); b = 0; }
+            buf[b++] = vt.text[q];
+            if (is_wide_char(vt.text[q])) buf[b++] = L' ';
+        }
+        if (b) put_run(buf, b);
+    } else {
         put_run(vt.text, vt.textlen);
-        vt.textlen = 0;
     }
+    vt.textlen = 0;
 }
 
 /* ---------- alternate screen ---------- */
@@ -652,6 +682,36 @@ static BOOL WINAPI hook_WriteFile(HANDLE h, LPCVOID buf, DWORD n, LPDWORD writte
     return TRUE;
 }
 
+/* Measure the cell width of U+4E2D on this console, then erase the probe. */
+static int probe_wide(HANDLE out) {
+    char v[8];
+    DWORD n = GetEnvironmentVariableA("CODEX_WIN81_WIDE", v, sizeof v);
+    if (n == 1 && (v[0] == '1' || v[0] == '2')) return v[0] - '0';
+    CONSOLE_SCREEN_BUFFER_INFO i, j;
+    if (!GetConsoleScreenBufferInfo(out, &i)) return 2;
+    COORD at = i.dwCursorPosition;
+    if (i.dwSize.X - at.X < 4) { at.X = 0; }
+    if (i.dwSize.X < 4) return 2;
+    WCHAR keep_ch[2] = {L' ', L' '};
+    WORD keep_attr[2] = {i.wAttributes, i.wAttributes};
+    DWORD d;
+    ReadConsoleOutputCharacterW(out, keep_ch, 2, at, &d);
+    ReadConsoleOutputAttribute(out, keep_attr, 2, at, &d);
+    SetConsoleCursorPosition(out, at);
+    int w = 2;
+    if (real_WriteConsoleW(out, L"\x4E2D", 1, &d, NULL) && GetConsoleScreenBufferInfo(out, &j) &&
+        j.dwCursorPosition.Y == at.Y) {
+        int dx = j.dwCursorPosition.X - at.X;
+        if (dx == 1) w = 1;
+    }
+    WriteConsoleOutputCharacterW(out, keep_ch, 2, at, &d);
+    WriteConsoleOutputAttribute(out, keep_attr, 2, at, &d);
+    SetConsoleCursorPosition(out, i.dwCursorPosition);
+    return w;
+}
+
+int win81_vt_wide_cells(void) { return vt_wide; }
+
 /* returns 1 if the translator was enabled */
 int win81_vt_translator_init(void) {
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -661,6 +721,7 @@ int win81_vt_translator_init(void) {
     real_WriteConsoleW = (WriteConsoleW_t)GetProcAddress(k32, "WriteConsoleW");
     real_WriteFile = (WriteFile_t)GetProcAddress(k32, "WriteFile");
     if (!real_WriteConsoleW || !real_WriteFile) return 0;
+    vt_wide = probe_wide(out);
     InitializeCriticalSection(&vt_lock);
     vt.default_attr = i.wAttributes;
     vt.fg = vt.bg = -1;

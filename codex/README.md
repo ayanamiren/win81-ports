@@ -1,12 +1,31 @@
-# Codex CLI（Windows 8.1 64 位重编译版，win81 fix 3）
+# Codex CLI（Windows 8.1 64 位重编译版，win81 fix 4）
 
 ## 这是什么
 - OpenAI 开源的 **Codex CLI 0.177.3**（GitHub 标签 `rust-v0.177.3`），是 2026-12-13 能拿到的最新正式版。我用源码重新编译，让它能在 Windows 8.1 上运行。
 - 编译目标是 `x86_64-win7-windows-gnu`，也就是 Rust 官方以 Win7 为最低要求的目标，用 MinGW-w64 交叉编译。编译器用的是 Rust 1.99.1（和 Codex 官方指定的版本一致），标准库自己从源码编译（`-Z build-std`）。
 - **只有 64 位版本。** 32 位的 Windows 8.1 用不了。
-- 文件：`codex.exe`，**754,131,161 字节**（约 754 MB；这一版保留了函数名符号，方便定位错误，所以比 fix 2 大）。也可以下载压缩包 `codex-win81-x64.zip`，内容一样。
-- 怎么确认自己运行的是这一版：在 `codex.exe` 上点右键 → 属性，看“大小”是不是 754,131,161 字节。
-- SHA256：`8d835638188720f5b93512cc047c49d85f3a78203382d3404f4e41d4373c803d`
+- 文件：`codex.exe`，**753,925,834 字节**（约 754 MB；保留了函数名符号，方便定位错误）。也可以下载压缩包 `codex-win81-x64.zip`，内容一样。
+- 怎么确认自己运行的是这一版：在 `codex.exe` 上点右键 → 属性，看“大小”是不是 753,925,834 字节。
+- SHA256：`22179c00ec44104508e141cd53597eb25e260d69c9000e00910a6b1f2ec91026`
+
+## win81 fix 4（2026-12-14 更新）
+**1. 在 Winc 内置终端里运行乱码 → 已修**
+- 原因：fix 3 只要看到环境变量 `TERM_PROGRAM`（还有 `WT_SESSION`、`MSYSTEM` 等）就认为“这个终端自己能解释 ANSI 控制码”，直接把控制码写出去。Winc 的内置终端会设 `TERM_PROGRAM=winc`，但它在 8.1 上是通过 winpty 读一个隐藏的老式控制台的画面，老控制台不认识控制码，于是控制码被当成文字显示出来。
+- 现在按真实能力判断：先试着给控制台打开 Win10 的“虚拟终端”模式，并读回来确认真的打开了；打得开（Win10/11）就直接输出 ANSI。打不开（8.1）时，只有 ConEmu、ANSICON 这类真正会接管控制台输出、自己解释控制码的宿主才直接输出 ANSI，其他情况（Winc 内置终端、8.1 自带黑框、mintty + winpty 等）一律用 8.1 控制台 API 画界面。`TERM_PROGRAM` 之类的变量不再作数。
+- 手动切换照旧：`CODEX_WIN81_VT=translate` 强制用控制台 API 画，`CODEX_WIN81_VT=ansi` 强制直接输出 ANSI。
+
+**2. ConEmu 里中文重复显示（“出出错错”）→ 已修**
+- 只要有任何一个 ConEmu 的环境变量（`ConEmuPID`、`ConEmuServerPID`、`ConEmuWorkDir` 等），就认定是 ConEmu，交给 ConEmu 自己显示，不再两边一起画。所以 `$env:CODEX_WIN81_VT="ansi"` 不用再设了。
+- 用控制台 API 画中文时，会给每个中文字的前后两格打上“前半/后半”标记，不会被画成两个字。
+
+**3. 中文占几格，启动时实测**
+- 8.1 的老控制台在中文代码页（936）下中文占两格，在 437、65001 等代码页下只占一格。启动时会实际写一个中文字量一下（量完立刻擦掉），按结果排版：占一格时在每个中文字后面补一个空格，后面的内容就不会错位。
+- 想强制指定可以设 `CODEX_WIN81_WIDE=2` 或 `CODEX_WIN81_WIDE=1`。
+
+**4. 默认不再启动后台服务**
+- 这个版本的 Codex 默认会自动启动一个后台服务（daemon），它需要官方完整安装包，单个 exe 没有，所以会报 “this CLI has no complete local package”。现在这个自编译版默认关闭它，不用再加 `--no-daemon`，`config.toml` 里也不用写 `daemon_auto_start = false`。真想开可以在 `config.toml` 里写 `[features]` 下 `daemon_auto_start = true`。
+
+**测试情况**：在 Wine 里模拟 8.1 控制台测过：设 `TERM_PROGRAM=winc` 时会自动改用控制台 API 画界面，主界面、输入框、中文提问都显示正常，没有控制码乱码，也没有后台服务报错；有 ConEmu 变量时直接输出 ANSI；`CODEX_WIN81_VT` 手动切换有效。新增的系统函数只有 `ReadConsoleOutputAttribute`、`ReadConsoleOutputCharacterW`（Windows 2000 起就有），导入表核对仍然没有 Win10 才有的函数。**还没在真 8.1 上测过。**
 
 ## win81 fix 3（2026-12-13 更新）
 fix 2 在真 8.1 上还是报 `参数错误。 (os error 87)`。这一版的思路是：能换成 8.1 自带 API 的都换掉，换不了的也不再让程序退出，而且出错时会自己写下出错位置。
@@ -16,7 +35,7 @@ fix 2 在真 8.1 上还是报 `参数错误。 (os error 87)`。这一版的思�
 - **新增：用 8.1 控制台 API 画界面。** 在 8.1 自带的黑框（cmd / PowerShell 窗口，conhost）里运行时，Codex 输出的 ANSI 控制码会在程序内部被翻译成 8.1 自带的控制台函数：`SetConsoleCursorPosition`（移动光标）、`SetConsoleTextAttribute`（颜色）、`FillConsoleOutputCharacterW/Attribute`（清屏、清行）、`ScrollConsoleScreenBufferW`（滚动区域、插入/删除行）、`ReadConsoleOutputW/WriteConsoleOutputW`（备用屏幕）、`SetConsoleCursorInfo`（显示/隐藏光标）、`SetConsoleTitleW`（窗口标题）。**所以现在不装 ConEmu 也能用交互界面。**
   - 真彩色和 256 色会自动换成最接近的 16 色，粗体变高亮色。下划线、斜体这类 8.1 控制台不支持的效果直接忽略。
   - 中文按两格宽处理，写到行尾时不会把整屏往上推一行。
-- 在 ConEmu（开了 ANSI）、ANSICON、Git Bash/MSYS 里运行时，这些终端自己就能解释 ANSI 控制码，所以 Codex 会直接输出 ANSI，不做翻译。
+- 在 ConEmu（开了 ANSI）、ANSICON、Git Bash/MSYS 里运行时，这些终端自己就能解释 ANSI 控制码，所以 Codex 会直接输出 ANSI，不做翻译。（fix 4 改了判断方法，见上面。）
 - 想手动切换可以设环境变量 `CODEX_WIN81_VT`：`translate` 表示强制用 8.1 控制台 API 画，`ansi` 表示强制直接输出 ANSI。
 - 检测到老控制台时，仍会自动设置 `TERM=xterm-256color`。
 
