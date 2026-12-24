@@ -30,8 +30,9 @@ pub(crate) const DOWNLOADS: &str = "https://github.com/ayanamiren/win81-ports/re
 /// 完整更新日志页。
 pub(crate) const NOTES_PAGE: &str =
     "https://github.com/ayanamiren/win81-ports/blob/main/updates/winc/notes/zh-cn.md";
-/// Win8.1 版在同一个上游版本上的第几次发布；每发一次新的 Win8.1 版加一。
-pub(crate) const WIN81_BUILD: u32 = 1;
+/// Win8.1 版在同一个上游版本上的第几次发布；定义在 `winc-version`（「关于」页在
+/// `winc-layout` 里也要用），这里转发以免两处计数不一致。
+pub(crate) const WIN81_BUILD: u32 = winc_version::WIN81_BUILD;
 
 /// 去掉首尾空白和末尾的 `/`；为空时返回 `None`。
 fn non_empty(value: &'static str) -> Option<&'static str> {
@@ -75,8 +76,7 @@ pub(crate) fn notes_page() -> Option<&'static str> {
 
 /// 用来和 appcast 比较的当前版本：`{上游版本}-win81.{WIN81_BUILD}`。
 pub(crate) fn current_version() -> &'static str {
-    static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    VERSION.get_or_init(|| format!("{}-win81.{WIN81_BUILD}", winc_version::VERSION))
+    winc_version::current_version()
 }
 
 /// 没有设置更新地址时显示的提示。

@@ -4,9 +4,8 @@
 
 | 目录 | 上游 | 基于版本 | 说明 |
 |---|---|---|---|
-| `winc/` | [DEEIX-AI/Winc](https://github.com/DEEIX-AI/Winc)（GPL-3.0） | v0.2.991 | 代码编辑器：DPI 接口回退、无 ConPTY 时用 winpty 做内置终端、更新源改为本仓库（签名 appcast + WinHTTP）、MinGW 构建嵌入图标 |
-
-Codex 的 Win8.1 版已移到单独仓库 **[ayanamiren/codex](https://github.com/ayanamiren/codex)**（Codex for Win8.1，openai/codex 的 fork，改动直接在源码里，由 GitHub Actions 编译并自动发布 Release）。
+| `winc/` | [DEEIX-AI/Winc](https://github.com/DEEIX-AI/Winc)（GPL-3.0） | v0.3.1030 | 代码编辑器：DPI 接口回退、无 ConPTY 时用 winpty 做内置终端、更新源改为本仓库（签名 appcast + WinHTTP）、MinGW 构建嵌入图标 |
+| `codex/` | [openai/codex](https://github.com/openai/codex)（Apache-2.0） | rust-v0.177.3 | Codex CLI：8.1 控制台兼容（ANSI→控制台 API 转换）、Win10 专属函数的 8.1 替代实现、ConPTY→管道回退 |
 
 每个目录里：
 
@@ -22,16 +21,16 @@ Codex 的 Win8.1 版已移到单独仓库 **[ayanamiren/codex](https://github.co
 
 | 程序 | 版本号 | Release 标签 | 附件 | 程序怎么发现新版本 |
 |---|---|---|---|---|
-| Winc | `0.2.991-win81.N` | `winc-v0.2.991-win81.N` | `winc-win81-x64.zip` | 读 `updates/winc/appcast-windows.xml`（Ed25519 签名），提示后打开 Releases 页手动下载 |
+| Winc | `0.3.1030-win81.N` | `winc-v0.3.1030-win81.N` | `winc-win81-x64.zip` | 读 `updates/winc/appcast-windows.xml`（Ed25519 签名），提示后打开 Releases 页手动下载 |
 
 `N` 是在同一个上游版本上的第几次发布；上游出新版后从 1 重新数。只提示、不自动替换文件。
 
 发布 Winc 新版的步骤：
 
-1. 改 `winc/src/crates/winc-app/src/update_source.rs` 里的 `WIN81_BUILD`，编译、打 zip
-2. 在 `updates/winc/notes/zh-cn.md`、`en.md` 最前面加一段 `## 0.2.991-win81.N · 日期`
-3. 新建 Release `winc-v0.2.991-win81.N`，上传 zip（上传后不要再改 zip，签名对应文件内容）
-4. `updates/tools/make-appcast.sh <私钥> winc-win81-x64.zip 0.2.991-win81.N updates/winc/appcast-windows.xml`，提交 appcast
+1. 改 `winc/src/crates/winc-version/src/lib.rs` 里的 `WIN81_BUILD`，编译、打 zip
+2. 在 `updates/winc/notes/zh-cn.md`、`en.md` 最前面加一段 `## 0.3.1030-win81.N · 日期`
+3. 新建 Release `winc-v0.3.1030-win81.N`，上传 zip（上传后不要再改 zip，签名对应文件内容）
+4. `updates/tools/make-appcast.sh <私钥> winc-win81-x64.zip 0.3.1030-win81.N updates/winc/appcast-windows.xml`，提交 appcast
 
 签名私钥不在仓库里；程序里的公钥是 `qhqo14rX7m95fFwZc7RzUTFFFPuqlYdPxBNxPpFfAzA=`。
 
@@ -41,4 +40,4 @@ Codex 的 Win8.1 版已移到单独仓库 **[ayanamiren/codex](https://github.co
 - MinGW-w64 GCC，`_WIN32_WINNT=0x0603`
 - 编完用 `audit.sh` 一类的方法核对导入表，确认没有 Win10 才有的系统函数
 
-Winc 已在真实 Win8.1 x64 上运行过，部分功能（Git/SSH 等）尚未逐项确认，不保证所有功能都可用。
+Codex 在一台真实 Win8.1 x64 上测过；Winc 目前只在 Wine 里测过，不保证所有功能都可用。
