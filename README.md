@@ -21,9 +21,11 @@
 
 | 程序 | 版本号 | Release 标签 | 附件 | 程序怎么发现新版本 |
 |---|---|---|---|---|
-| Winc | `0.3.1030-win81.N` | `winc-v0.3.1030-win81.N` | `winc-win81-x64.zip` | 读 `updates/winc/appcast-windows.xml`（Ed25519 签名），提示后打开 Releases 页手动下载 |
+| Winc | `0.3.1030-win81.N` | `winc-v0.3.1030-win81.N` | `winc-win81-x64.zip`（Win8.1）、`winc-win7-x64.zip`（Win7 / Server 2008 R2） | 读 `updates/winc/appcast-windows.xml`（Ed25519 签名），提示后打开 Releases 页手动下载 |
 
 `N` 是在同一个上游版本上的第几次发布；上游出新版后从 1 重新数。只提示、不自动替换文件。
+
+Winc 两个包怎么选：**Windows 8.1 用 `winc-win81-x64.zip`**；**Windows 7 / Windows Server 2008 R2 用 `winc-win7-x64.zip`**——它是 8.1 版原包加一层兼容 DLL（源码在 `winc/win7-shim/`），DLL 必须和 `winc.exe` 同目录，WinRT 功能（PDF 预览/通知类）降级不可用。win7 包不进 appcast，更新提示不要点更新（会换回 8.1 版丢兼容层），新版手动下载 win7 包覆盖。
 
 发布 Winc 新版的步骤：
 

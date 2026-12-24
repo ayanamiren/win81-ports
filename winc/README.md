@@ -16,6 +16,15 @@ Winc 是一个 Rust 写的代码编辑器。官方版只支持 Windows 10 1809 �
 
 **文件夹里的文件都要放在一起**，尤其是 `winc-pty.exe`、`winpty.dll`、`winpty-agent.exe`，少了终端就用不了。
 
+## Windows 7 / Server 2008 R2
+
+8.1 版在 Win7 / Server 2008 R2（6.1）上缺几个 Win8 才有的系统函数，直接打不开。Release 里另有 **`winc-win7-x64.zip`**：8.1 版原包加一层兼容 DLL（`api-ms-win-core-path-l1-1-0.dll`、`api-ms-win-core-winrt-l1-1-0.dll`、`combase.dll`、`winc-win7-shim.dll`），程序本身不重编。2026-12-24 已在真实 Server 2008 R2 上验证能正常使用。兼容层源码和原理见仓库 `winc/win7-shim/`。
+
+- 4 个 DLL 必须和 `winc.exe` 在同一目录，缺了启动即失败
+- WinRT 功能（PDF 预览/通知类）降级不可用，其余不受影响
+- **更新提示不要点更新**：会换回 8.1 版并丢掉兼容层。新版发布后手动下载新的 `winc-win7-x64.zip` 解压覆盖（保留 `data` 文件夹）
+- Windows 8.1 用 `winc-win81-x64.zip`，不要用 win7 包
+
 ## 为 8.1 改了什么
 
 | 原来（只在 Win10 上有） | 现在（8.1 上的做法） |
