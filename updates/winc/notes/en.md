@@ -1,3 +1,11 @@
+## 0.3.1030-win81.2 · 2026-12-26
+
+Security fix release; upstream version is still v0.3.1030. Fixes upstream issue #2767: Markdown preview downloaded remote images to the predictable temp path `winc-markdown-images/<hash>.png`, writing the in-progress `.part<pid>` file via `curl -o`, which follows a pre-planted symlink and can overwrite files (CVSS 6.0; exploitation needs another local user able to plant links in a shared temp directory, so risk is low with Windows' per-user `%TEMP%`).
+
+- Fix: the temp file is now created with a random name via `create_new` (never following symlinks), the download is streamed through a pipe into the already-open handle instead of letting curl write to a predictable path, and a symlinked cache directory is refused.
+- The Windows 7 / Server 2008 R2 compatibility package is rebuilt the same way; it still updates manually — do not accept the in-app update prompt.
+- Everything else is identical to 0.3.1030-win81.1.
+
 ## 0.3.1030-win81.1 · 2026-12-24
 
 Synced to official Winc v0.3.1030 (stable, 2026-12-21), skipping 0.3.539, 0.3.601, 0.3.798 and 0.3.978. Brings the upstream features from those releases, including the plugin system, per-project language server selection via `.winc/config.json`, the Problems panel and automatic debug configuration generation.

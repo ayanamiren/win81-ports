@@ -10,6 +10,73 @@ index e75031a1b..c0b7801e3 100644
      "Win32_Security",
      "Win32_Security_Credentials",
      "Win32_Storage_FileSystem",
+diff --git a/crates/winc-app/src/app/preview/markdown/targets.rs b/crates/winc-app/src/app/preview/markdown/targets.rs
+index baa3ef069..36cb348c9 100644
+--- a/crates/winc-app/src/app/preview/markdown/targets.rs
++++ b/crates/winc-app/src/app/preview/markdown/targets.rs
+@@ -96,21 +96,47 @@ pub(super) fn download(url: &str, path: &Path) -> Result<(), String> {
+         return Ok(());
+     }
+     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+-    let part = path.with_extension(format!("part{}", std::process::id()));
++    // 缓存目录在共享的临时目录下，名字可预测：若它已被人换成符号链接，写入会落到链接
++    // 指向的目录里，直接拒绝。
++    if std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
++        return Err(t!("preview-markdown-cache-folder-invalid").to_owned());
++    }
++    // 临时文件用随机名以 create_new 新建（不跟随预先种下的同名符号链接），下载内容经
++    // 管道写进这个已打开的句柄，不让 curl 按可预测路径 `-o` 写文件。
++    let name = path
++        .file_name()
++        .map_or_else(|| "image".to_owned(), |n| n.to_string_lossy().into_owned());
++    let (part, mut file) =
++        winc_config::files::create_temporary(dir, &name, true).map_err(|e| e.to_string())?;
+     let mut command = crate::web::curl();
+     command
+         .args(["-fsSL", "--proto", "=http,https"])
+         .args(["--max-redirs", REMOTE_REDIRECTS])
+         .args(["--max-time", REMOTE_TIMEOUT])
+-        .args(["--max-filesize", REMOTE_MAX, "-o"])
+-        .arg(&part)
++        .args(["--max-filesize", REMOTE_MAX])
+         .arg(url)
+         .stdin(std::process::Stdio::null())
++        .stdout(std::process::Stdio::piped())
+         .stderr(std::process::Stdio::null());
+-    let status = command.status().map_err(|e| e.to_string())?;
+-    if !status.success() {
++    let result = (|| -> Result<(), String> {
++        let mut child = command.spawn().map_err(|e| e.to_string())?;
++        let mut out = child
++            .stdout
++            .take()
++            .ok_or_else(|| t!("preview-markdown-download-failed").to_owned())?;
++        let limit = REMOTE_MAX.parse::<u64>().unwrap_or(u64::MAX);
++        let copied = std::io::copy(&mut std::io::Read::take(&mut out, limit + 1), &mut file)
++            .map_err(|e| e.to_string())?;
++        let status = child.wait().map_err(|e| e.to_string())?;
++        if !status.success() || copied > limit {
++            return Err(t!("preview-markdown-download-failed").to_owned());
++        }
++        Ok(())
++    })();
++    drop(file);
++    if let Err(e) = result {
+         let _ = std::fs::remove_file(&part);
+-        return Err(t!("preview-markdown-download-failed").to_owned());
++        return Err(e);
+     }
+     winc_config::files::replace_file(&part, path).map_err(|e| e.to_string())
+ }
+@@ -137,7 +163,7 @@ pub(in crate::app) fn clean_cache(dir: &Path, now: std::time::SystemTime) {
+         let partial = path
+             .extension()
+             .and_then(|e| e.to_str())
+-            .is_some_and(|e| e.starts_with("part"));
++            .is_some_and(|e| e.starts_with("part") || e == "tmp");
+         let stale = if partial {
+             age > std::time::Duration::from_secs(3600)
+         } else {
 diff --git a/crates/winc-app/src/app/release_notes.rs b/crates/winc-app/src/app/release_notes.rs
 index 12f29718a..1bff2e5ae 100644
 --- a/crates/winc-app/src/app/release_notes.rs
@@ -1294,7 +1361,7 @@ index 000000000..cdfdac1cf
 +    String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(ptr, len) })
 +}
 diff --git a/crates/winc-version/src/lib.rs b/crates/winc-version/src/lib.rs
-index e1ce0195e..1e2228153 100644
+index e1ce0195e..e8565bd20 100644
 --- a/crates/winc-version/src/lib.rs
 +++ b/crates/winc-version/src/lib.rs
 @@ -6,3 +6,13 @@
@@ -1303,7 +1370,7 @@ index e1ce0195e..1e2228153 100644
  pub const VERSION: &str = include_str!("../../../VERSION").trim_ascii();
 +
 +/// Win8.1 版在同一个上游版本上的第几次发布；每发一次新的 Win8.1 版加一。
-+pub const WIN81_BUILD: u32 = 1;
++pub const WIN81_BUILD: u32 = 2;
 +
 +/// Win8.1 版的完整版本号：`{上游版本}-win81.{WIN81_BUILD}`，例如 `0.3.1030-win81.1`。
 +/// 更新检查拿它和 appcast 里的版本比较，「关于」页也显示它。
