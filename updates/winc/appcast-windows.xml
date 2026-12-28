@@ -4,16 +4,16 @@
     <title>Winc for Windows 8.1</title>
     <link>https://github.com/ayanamiren/win81-ports/releases</link>
     <item>
-      <title>0.4.0-win81.1</title>
-      <sparkle:version>0.4.0-win81.1</sparkle:version>
-      <sparkle:shortVersionString>0.4.0-win81.1</sparkle:shortVersionString>
-      <pubDate>Mon, 28 Dec 2026 03:47:57 +0000</pubDate>
-      <link>https://github.com/ayanamiren/win81-ports/releases/tag/winc-v0.4.0-win81.1</link>
-      <enclosure url="https://github.com/ayanamiren/win81-ports/releases/download/winc-v0.4.0-win81.1/winc-win81-x64.zip" sparkle:os="windows" arch="x86_64" length="13249380" type="application/zip" sparkle:edSignature="Cr0fqk/+0l66I6iL3Zu6UEgOyO4ZpF80XpG/fPIFEjbe6T7Fa3REwWYk6MZNWrgnqjFKq4ZWgjZxm1/X0sksBA=="/>
+      <title>0.4.0-win81.2</title>
+      <sparkle:version>0.4.0-win81.2</sparkle:version>
+      <sparkle:shortVersionString>0.4.0-win81.2</sparkle:shortVersionString>
+      <pubDate>Mon, 28 Dec 2026 11:10:27 +0000</pubDate>
+      <link>https://github.com/ayanamiren/win81-ports/releases/tag/winc-v0.4.0-win81.2</link>
+      <enclosure url="https://github.com/ayanamiren/win81-ports/releases/download/winc-v0.4.0-win81.2/winc-win81-x64.zip" sparkle:os="windows" arch="x86_64" length="13263638" type="application/zip" sparkle:edSignature="bjEoJjCEMrWEoanGd9cTavTCZiZN4kaSC4LF6iekvvog5YtScZ4TnyXXt2TmB+YAYB2Qu3WpVkHaCI27BlVVDw=="/>
     </item>
   </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: VJrZis4r8TEwNglDPIHWuVM9q1oliezNuUxpPElZktVKgrqhrm9Vjggq7mhpPs4g0YsUP8cKjAG0UpOf6N/aBw==
+edSignature: /tOL5vqMlBMVadtak9fhq4MkofJp0KDjNWW3iNBh8ESp7cgsWbQj8Y7GFbpuMWuhMyz0NNKnx7Qhbp4yQsiLDw==
 length: 919
 -->
