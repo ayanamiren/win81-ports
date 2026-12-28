@@ -1,3 +1,7 @@
+## 0.4.0-win81.2 · 2026-12-28
+
+Windows 7 / Server 2008 R2 package: official code plugins can now run (synch shim for `WaitOnAddress`/`WakeByAddress*` plus `GetSystemTimePreciseAsFileTime`/`ProcessPrng` in the shim; on pre-Windows 8 only, plugin processes get the shim directory on PATH and those imports repointed, reapplied after plugin updates). The pdfium plugin is still expected to fail (its `pdfium.dll` declares subsystem 10.0), and language-server external programs remain uncovered on 2008 R2. The Windows 8.1 build is functionally unchanged from win81.1.
+
 ## 0.4.0-win81.1 · 2026-12-28
 
 Synced to upstream Winc v0.4.0.

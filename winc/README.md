@@ -3,7 +3,7 @@
 Winc 是一个 Rust 写的代码编辑器。官方版只支持 Windows 10 1809 及以上，这一版是用官方源码重新编译的，可以在 **Windows 8.1 64 位** 上运行。
 
 - 源码版本：Winc **v0.4.0**（github.com/DEEIX-AI/Winc，GPL-3.0 许可）
-- 这一版的版本号：**0.4.0-win81.1**（「关于」页显示这个；Release 标签 `winc-v0.4.0-win81.1`）
+- 这一版的版本号：**0.4.0-win81.2**（「关于」页显示这个；Release 标签 `winc-v0.4.0-win81.2`）
 - 发布和更新：https://github.com/ayanamiren/win81-ports
 - 编译目标：`x86_64-win7-windows-gnu`（Rust 1.99.1，标准库从源码编译，MinGW-w64）
 - 这是便携版：设置、最近打开的文件夹、未保存内容的备份都存在旁边的 `data` 文件夹里，不写进用户目录

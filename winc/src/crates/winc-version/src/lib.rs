@@ -8,7 +8,7 @@
 pub const VERSION: &str = include_str!("../../../VERSION").trim_ascii();
 
 /// Win8.1 版在同一个上游版本上的第几次发布；每发一次新的 Win8.1 版加一。
-pub const WIN81_BUILD: u32 = 1;
+pub const WIN81_BUILD: u32 = 2;
 
 /// Win8.1 版的完整版本号：`{上游版本}-win81.{WIN81_BUILD}`，例如 `0.3.1030-win81.1`。
 /// 更新检查拿它和 appcast 里的版本比较，「关于」页也显示它。

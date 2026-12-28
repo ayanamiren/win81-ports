@@ -23,6 +23,7 @@ mod shortcut_icon;
 mod taskbar;
 mod theme;
 mod touch;
+mod win7_plugins;
 
 pub(crate) use browser::{open_in_browser, shell_open};
 #[cfg_attr(test, allow(unused_imports))]
@@ -42,6 +43,7 @@ pub use reveal::reveal_in_file_manager;
 pub use shortcut_icon::sync_shortcut_icon;
 pub use theme::system_theme;
 pub use touch::{WindowHitTest, WindowInput};
+pub(crate) use win7_plugins::prepare_plugin_launch;
 
 use std::borrow::Cow;
 use std::io;

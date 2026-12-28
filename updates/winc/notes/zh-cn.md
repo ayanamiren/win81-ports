@@ -1,3 +1,7 @@
+## 0.4.0-win81.2 · 2026-12-28
+
+Windows 7 / Server 2008 R2 包：官方 code 插件现在能跑（新增 synch shim 补 `WaitOnAddress`/`WakeByAddress*`，shim 另补 `GetSystemTimePreciseAsFileTime`/`ProcessPrng`；只在 Windows 8 之前的系统上给插件进程 PATH 加 shim 目录并改指向导入，插件更新后自动重打）。pdfium 插件预计仍失败（`pdfium.dll` 子系统标 10.0），语言服务器外部程序在 2008 R2 上仍不在覆盖范围。Windows 8.1 版功能与 win81.1 无变化。
+
 ## 0.4.0-win81.1 · 2026-12-28
 
 同步官方 Winc v0.4.0。
