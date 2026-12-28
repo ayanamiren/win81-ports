@@ -1,8 +1,8 @@
 diff --git a/crates/winc-app/Cargo.toml b/crates/winc-app/Cargo.toml
-index e75031a1b..c0b7801e3 100644
+index 80cf0c158..93604d713 100644
 --- a/crates/winc-app/Cargo.toml
 +++ b/crates/winc-app/Cargo.toml
-@@ -97,6 +97,7 @@ windows-sys = { workspace = true, features = [
+@@ -105,6 +105,7 @@ windows-sys = { workspace = true, features = [
      "Win32_Foundation",
      "Win32_Graphics_Dwm",
      "Win32_Graphics_Gdi",
@@ -11,68 +11,25 @@ index e75031a1b..c0b7801e3 100644
      "Win32_Security_Credentials",
      "Win32_Storage_FileSystem",
 diff --git a/crates/winc-app/src/app/preview/markdown/targets.rs b/crates/winc-app/src/app/preview/markdown/targets.rs
-index baa3ef069..36cb348c9 100644
+index 672fe95bd..8d2541245 100644
 --- a/crates/winc-app/src/app/preview/markdown/targets.rs
 +++ b/crates/winc-app/src/app/preview/markdown/targets.rs
-@@ -96,21 +96,47 @@ pub(super) fn download(url: &str, path: &Path) -> Result<(), String> {
+@@ -95,6 +95,10 @@ pub(super) fn download(url: &str, path: &Path) -> Result<(), String> {
          return Ok(());
      }
      std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
--    let part = path.with_extension(format!("part{}", std::process::id()));
-+    // 缓存目录在共享的临时目录下，名字可预测：若它已被人换成符号链接，写入会落到链接
-+    // 指向的目录里，直接拒绝。
++    // Win8.1 版保留 win81.2 的额外防护：缓存目录若被换成符号链接，写入会落到链接指向处，拒绝。
 +    if std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
 +        return Err(t!("preview-markdown-cache-folder-invalid").to_owned());
 +    }
-+    // 临时文件用随机名以 create_new 新建（不跟随预先种下的同名符号链接），下载内容经
-+    // 管道写进这个已打开的句柄，不让 curl 按可预测路径 `-o` 写文件。
-+    let name = path
-+        .file_name()
-+        .map_or_else(|| "image".to_owned(), |n| n.to_string_lossy().into_owned());
-+    let (part, mut file) =
-+        winc_config::files::create_temporary(dir, &name, true).map_err(|e| e.to_string())?;
-     let mut command = crate::web::curl();
-     command
-         .args(["-fsSL", "--proto", "=http,https"])
-         .args(["--max-redirs", REMOTE_REDIRECTS])
-         .args(["--max-time", REMOTE_TIMEOUT])
--        .args(["--max-filesize", REMOTE_MAX, "-o"])
--        .arg(&part)
-+        .args(["--max-filesize", REMOTE_MAX])
-         .arg(url)
-         .stdin(std::process::Stdio::null())
-+        .stdout(std::process::Stdio::piped())
-         .stderr(std::process::Stdio::null());
--    let status = command.status().map_err(|e| e.to_string())?;
--    if !status.success() {
-+    let result = (|| -> Result<(), String> {
-+        let mut child = command.spawn().map_err(|e| e.to_string())?;
-+        let mut out = child
-+            .stdout
-+            .take()
-+            .ok_or_else(|| t!("preview-markdown-download-failed").to_owned())?;
-+        let limit = REMOTE_MAX.parse::<u64>().unwrap_or(u64::MAX);
-+        let copied = std::io::copy(&mut std::io::Read::take(&mut out, limit + 1), &mut file)
-+            .map_err(|e| e.to_string())?;
-+        let status = child.wait().map_err(|e| e.to_string())?;
-+        if !status.success() || copied > limit {
-+            return Err(t!("preview-markdown-download-failed").to_owned());
-+        }
-+        Ok(())
-+    })();
-+    drop(file);
-+    if let Err(e) = result {
-         let _ = std::fs::remove_file(&part);
--        return Err(t!("preview-markdown-download-failed").to_owned());
-+        return Err(e);
-     }
-     winc_config::files::replace_file(&part, path).map_err(|e| e.to_string())
- }
-@@ -137,7 +163,7 @@ pub(in crate::app) fn clean_cache(dir: &Path, now: std::time::SystemTime) {
+     let name = path
+         .file_name()
+         .and_then(|n| n.to_str())
+@@ -151,7 +155,7 @@ pub(in crate::app) fn clean_cache(dir: &Path, now: std::time::SystemTime) {
          let partial = path
              .extension()
              .and_then(|e| e.to_str())
--            .is_some_and(|e| e.starts_with("part"));
+-            .is_some_and(|e| e == "tmp");
 +            .is_some_and(|e| e.starts_with("part") || e == "tmp");
          let stale = if partial {
              age > std::time::Duration::from_secs(3600)
@@ -145,10 +102,10 @@ index 12f29718a..1bff2e5ae 100644
                  NoticeKind::Error,
                  t!("preview-markdown-link-open-failed", error = e.to_string()),
 diff --git a/crates/winc-app/src/app/remote/programs.rs b/crates/winc-app/src/app/remote/programs.rs
-index da98e568d..dac11fcd0 100644
+index 8d891f577..2472e5bdb 100644
 --- a/crates/winc-app/src/app/remote/programs.rs
 +++ b/crates/winc-app/src/app/remote/programs.rs
-@@ -212,7 +212,7 @@ fn fetch(
+@@ -227,7 +227,7 @@ fn fetch(
      let content = match download(listed, on_progress) {
          Ok(content) => content,
          Err(reason) => {
@@ -157,7 +114,7 @@ index da98e568d..dac11fcd0 100644
              let url = server_url(channels, &listed.system);
              if let Some(slot) = on_failure {
                  *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(FailedDownload {
-@@ -349,7 +349,7 @@ fn read(path: &Path, listed: &Listed) -> Option<Vec<u8>> {
+@@ -351,7 +351,7 @@ fn read(path: &Path, listed: &Listed) -> Option<Vec<u8>> {
  ///
  /// 这个构建没有更新通道、下载失败或内容不对时返回给用户看的原因。
  fn download(listed: &Listed, on_progress: Option<&Progress>) -> Result<Vec<u8>, String> {
@@ -167,7 +124,7 @@ index da98e568d..dac11fcd0 100644
          server_url(channels, &listed.system).ok_or_else(|| t!("workspace-remote-no-server"))?;
      let result = match on_progress {
 diff --git a/crates/winc-app/src/app/settings/about.rs b/crates/winc-app/src/app/settings/about.rs
-index 96495ca6e..ab9118be2 100644
+index d2e7ed422..88bb115a9 100644
 --- a/crates/winc-app/src/app/settings/about.rs
 +++ b/crates/winc-app/src/app/settings/about.rs
 @@ -106,6 +106,9 @@ impl App {
@@ -195,11 +152,11 @@ index 96495ca6e..ab9118be2 100644
                              NoticeKind::Error,
                              t!("preview-markdown-link-open-failed", error = e.to_string()),
 diff --git a/crates/winc-app/src/lib.rs b/crates/winc-app/src/lib.rs
-index bf2aa64d0..5f72ae8cf 100644
+index 3711ba1b3..779f15a71 100644
 --- a/crates/winc-app/src/lib.rs
 +++ b/crates/winc-app/src/lib.rs
-@@ -38,6 +38,7 @@ mod shell_integration;
- mod system;
+@@ -40,6 +40,7 @@ mod system;
+ mod telemetry;
  #[cfg(all(unix, not(target_os = "macos")))]
  mod trash;
 +mod update_source;
@@ -377,7 +334,7 @@ index 000000000..5a408bb4a
 +    }
 +}
 diff --git a/crates/winc-app/src/updates.rs b/crates/winc-app/src/updates.rs
-index 65afa83a1..3ff896035 100644
+index dc4a2010d..d6c2f42d3 100644
 --- a/crates/winc-app/src/updates.rs
 +++ b/crates/winc-app/src/updates.rs
 @@ -134,8 +134,9 @@ pub fn start(
@@ -402,30 +359,31 @@ index 65afa83a1..3ff896035 100644
          work(|w| {
              w.busy = false;
 diff --git a/crates/winc-app/src/web.rs b/crates/winc-app/src/web.rs
-index 3396d8529..798931e2f 100644
+index 7d100595e..c6376df72 100644
 --- a/crates/winc-app/src/web.rs
 +++ b/crates/winc-app/src/web.rs
-@@ -1,4 +1,5 @@
--//! 取回网络上的文件：运行系统的 `curl`，未安装时运行 `wget`，本程序不链接网络库。
-+//! 取回网络上的文件：运行系统的 `curl`，未安装时运行 `wget`；Windows 上没有 `curl` 时（如 Windows 8.1）
-+//! 改用系统的 WinHTTP（见 `winhttp`）。
+@@ -1,5 +1,5 @@
+-//! 取回网络上的文件：运行系统的 `curl`，未安装时普通请求改用 `wget`（HTTPS 专用请求仅使用
+-//! `curl`），本程序不链接网络库。
++//! 取回网络上的文件：运行系统的 `curl`，未安装时普通请求改用 `wget`（HTTPS 专用请求不回退到
++//! `wget`）；Windows 上没有 `curl` 时（如 Windows 8.1）改用系统的 WinHTTP（见 `winhttp`）。
  //!
  //! 应用内更新、更新日志和 Markdown 网络图片都经过这里，跟随系统的代理设置。
  
-@@ -291,6 +292,12 @@ fn request(
+@@ -324,6 +324,12 @@ fn request_inner(
      }
      let streaming = compressed || on_progress.is_some();
-     let (output, wget) = match run_command(&mut curl, limit, streaming, &mut on_progress) {
-+        // Win8.1 版：Windows 8.1 没有自带 curl，改用系统的 WinHTTP。
-+        // 请求头与压缩协商在 WinHTTP 路径不转发（与 0.2.991 版行为一致）。
+     let (output, wget) = match run_command(&mut curl, limit, &mut on_progress) {
++        // Win8.1 版：Windows 8.1 没有自带 curl，改用系统的 WinHTTP。WinHTTP 默认禁止
++        // https 重定向到 http，HTTPS 专用请求的限制不被削弱；请求头与压缩协商不转发。
 +        #[cfg(windows)]
 +        Err(e) if e.kind() == io::ErrorKind::NotFound => {
 +            return winhttp::fetch(url, timeout, limit);
 +        }
-         Err(e) if e.kind() == io::ErrorKind::NotFound => {
+         Err(e) if e.kind() == io::ErrorKind::NotFound && !https_only => {
              let mut wget = wget();
              wget.args(["-q", "-T", &timeout.to_string(), "-O", "-"]);
-@@ -488,3 +495,5 @@ pub(crate) fn failure(output: &Output, wget: bool, proxied: bool) -> Failure {
+@@ -587,3 +593,5 @@ pub(crate) fn failure(output: &Output, wget: bool, proxied: bool) -> Failure {
  
  #[cfg(test)]
  mod tests;
@@ -705,10 +663,10 @@ index 000000000..97cf64b68
 +    }
 +}
 diff --git a/crates/winc-app/src/windows.rs b/crates/winc-app/src/windows.rs
-index be3c1f37c..769c130d4 100644
+index 921f87307..4012b291f 100644
 --- a/crates/winc-app/src/windows.rs
 +++ b/crates/winc-app/src/windows.rs
-@@ -186,9 +186,22 @@ pub fn move_to_recycle_bin(path: &Path) -> io::Result<()> {
+@@ -248,9 +248,22 @@ pub fn move_to_recycle_bin(path: &Path) -> io::Result<()> {
      move_all_to_recycle_bin(&[path.to_path_buf()])
  }
  
@@ -733,7 +691,7 @@ index be3c1f37c..769c130d4 100644
      use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
      let name: Vec<u16> = "kernel32.dll\0".encode_utf16().collect();
      // SAFETY: `kernel32.dll` 在每个进程中都已加载；两个名字都以 NUL 结尾，只查函数在不在。
-@@ -360,3 +373,65 @@ pub fn terminate_process(code: u32) -> ! {
+@@ -450,3 +463,65 @@ pub fn terminate_process(code: u32) -> ! {
      // `TerminateProcess` 结束当前进程后不会返回；兜底满足发散返回类型。
      std::process::exit(i32::try_from(code).unwrap_or(1))
  }
@@ -800,22 +758,24 @@ index be3c1f37c..769c130d4 100644
 +    }
 +}
 diff --git a/crates/winc-app/src/windows/pointer.rs b/crates/winc-app/src/windows/pointer.rs
-index 4e93e94e0..fb91ac238 100644
+index 68ae727c8..7474d95ed 100644
 --- a/crates/winc-app/src/windows/pointer.rs
 +++ b/crates/winc-app/src/windows/pointer.rs
 @@ -6,7 +6,6 @@
  
- use windows_sys::Win32::Foundation::POINT;
+ use windows_sys::Win32::Foundation::{HWND, POINT};
  use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
 -use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
  use windows_sys::Win32::UI::WindowsAndMessaging::{
      GA_ROOT, GetAncestor, GetCursorPos, WindowFromPoint,
  };
-@@ -28,7 +27,7 @@ pub fn mouse_location(window: &Window) -> Option<(f32, f32)> {
+@@ -35,8 +34,8 @@ pub(super) fn client_location(hwnd: HWND, x: i32, y: i32) -> Option<(f32, f32)>
+     if unsafe { ScreenToClient(hwnd, &mut point) == 0 } {
          return None;
      }
-     // SAFETY: `hwnd` 属于仍然存活的 `window`，`GetDpiForWindow` 没有指针参数。
+-    // SAFETY: `GetDpiForWindow` 只读取窗口的 DPI，窗口句柄无效时返回 0。
 -    let scale = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.0;
++    // Win8.1 版：`GetDpiForWindow` 是 Win10 接口，改走动态加载的 `window_dpi`。
 +    let scale = super::window_dpi(hwnd).max(96) as f32 / 96.0;
      Some((point.x as f32 / scale, point.y as f32 / scale))
  }
@@ -853,10 +813,10 @@ index 0403a6a58..b36cc8fa6 100644
 +    format!("{} ({arch})", winc_version::current_version())
  }
 diff --git a/crates/winc-layout/src/settings/pages.rs b/crates/winc-layout/src/settings/pages.rs
-index 9320f6aec..a765a733d 100644
+index b1453c014..16ee88961 100644
 --- a/crates/winc-layout/src/settings/pages.rs
 +++ b/crates/winc-layout/src/settings/pages.rs
-@@ -627,6 +627,7 @@ impl SettingsPage {
+@@ -666,6 +666,7 @@ impl SettingsPage {
                  group(
                      t!("settings-group-links"),
                      vec![
@@ -923,7 +883,7 @@ index 000000000..ff9f85ab3
 +#[cfg(not(windows))]
 +fn main() {}
 diff --git a/crates/winc-pty/src/helper/conpty.rs b/crates/winc-pty/src/helper/conpty.rs
-index 2ae1dda4a..9181d1f0b 100644
+index a6340897c..fa403b61b 100644
 --- a/crates/winc-pty/src/helper/conpty.rs
 +++ b/crates/winc-pty/src/helper/conpty.rs
 @@ -11,6 +11,15 @@
@@ -940,9 +900,9 @@ index 2ae1dda4a..9181d1f0b 100644
 +    Winpty(&'static winpty::Lib),
 +}
  
+ use std::collections::VecDeque;
  use std::ffi::c_void;
- use std::fs::File;
-@@ -117,7 +126,7 @@ struct Outgoing {
+@@ -118,7 +127,7 @@ struct Outgoing {
  /// 一个伪终端和在其中运行的进程。
  pub struct Pty {
      /// 创建伪终端的接口。
@@ -951,7 +911,7 @@ index 2ae1dda4a..9181d1f0b 100644
      /// 伪终端；关掉以后为 `None`。
      console: Mutex<Option<HPCON>>,
      /// 写给伪终端的输入，由写线程写进管道。
-@@ -142,6 +151,65 @@ impl Pty {
+@@ -143,6 +152,65 @@ impl Pty {
      ///
      /// 建管道、伪终端、作业对象或启动进程失败时返回对应的 `std::io::Error`。
      pub fn spawn(command: &Command<'_>) -> io::Result<Pty> {
@@ -1017,7 +977,7 @@ index 2ae1dda4a..9181d1f0b 100644
          let (input_read, input) = pipe()?;
          let (output, output_write) = pipe()?;
          // SAFETY: `input_read`、`output_write` 是刚建好的管道句柄，在下面的 `drop` 之前一直有效。
-@@ -157,7 +225,7 @@ impl Pty {
+@@ -158,7 +226,7 @@ impl Pty {
          drop((input_read, output_write));
          let (api, console) = created?;
          let pty = start(command, console).map(|(process, job)| Pty {
@@ -1026,7 +986,7 @@ index 2ae1dda4a..9181d1f0b 100644
              console: Mutex::new(Some(console)),
              input: write_in_background(File::from(input)),
              output: Arc::default(),
-@@ -221,13 +289,25 @@ impl Pty {
+@@ -228,13 +296,25 @@ impl Pty {
          if let Some(console) = *self.console.lock().unwrap_or_else(PoisonError::into_inner) {
              // SAFETY: 互斥锁保证同一时刻只有一个线程读这个值；值来自 `self.api`，而关闭它的
              // `hang_up` 会先把值从 `Option` 中取走，所以这里拿到的句柄仍然有效。
@@ -1054,7 +1014,7 @@ index 2ae1dda4a..9181d1f0b 100644
      }
  
      /// 挂断：关掉伪终端，连着它的程序收到关闭控制台的通知并随之结束。
-@@ -249,7 +329,11 @@ impl Pty {
+@@ -256,7 +336,11 @@ impl Pty {
              }
              // SAFETY: 伪终端由 `self.api` 创建；值已经从 `Mutex` 中取走，只关闭一次，
              // `resize` 之后拿不到它。
@@ -1067,7 +1027,7 @@ index 2ae1dda4a..9181d1f0b 100644
          }
      }
  
-@@ -533,6 +617,21 @@ unsafe fn close_in_background(api: &'static api::Api, console: HPCON) {
+@@ -545,6 +629,21 @@ unsafe fn close_in_background(api: &'static api::Api, console: HPCON) {
      }
  }
  
@@ -1361,7 +1321,7 @@ index 000000000..cdfdac1cf
 +    String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(ptr, len) })
 +}
 diff --git a/crates/winc-version/src/lib.rs b/crates/winc-version/src/lib.rs
-index e1ce0195e..e8565bd20 100644
+index e1ce0195e..1e2228153 100644
 --- a/crates/winc-version/src/lib.rs
 +++ b/crates/winc-version/src/lib.rs
 @@ -6,3 +6,13 @@
@@ -1370,7 +1330,7 @@ index e1ce0195e..e8565bd20 100644
  pub const VERSION: &str = include_str!("../../../VERSION").trim_ascii();
 +
 +/// Win8.1 版在同一个上游版本上的第几次发布；每发一次新的 Win8.1 版加一。
-+pub const WIN81_BUILD: u32 = 2;
++pub const WIN81_BUILD: u32 = 1;
 +
 +/// Win8.1 版的完整版本号：`{上游版本}-win81.{WIN81_BUILD}`，例如 `0.3.1030-win81.1`。
 +/// 更新检查拿它和 appcast 里的版本比较，「关于」页也显示它。
@@ -1379,12 +1339,12 @@ index e1ce0195e..e8565bd20 100644
 +    CURRENT.get_or_init(|| format!("{VERSION}-win81.{WIN81_BUILD}"))
 +}
 diff --git a/crates/winc/build.rs b/crates/winc/build.rs
-index 8b7823c46..c8223c27f 100644
+index 9fa905d35..b2e52a019 100644
 --- a/crates/winc/build.rs
 +++ b/crates/winc/build.rs
-@@ -16,8 +16,13 @@ fn main() {
-     println!("cargo:rerun-if-changed=build_icon.rs");
+@@ -20,8 +20,13 @@ fn main() {
      println!("cargo:rerun-if-changed={ICO}");
+     println!("cargo:rerun-if-changed={VERSION}");
  
 -    let msvc = var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows")
 -        && var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "msvc");
@@ -1398,7 +1358,7 @@ index 8b7823c46..c8223c27f 100644
      if !msvc {
          return;
      }
-@@ -27,3 +32,68 @@ fn main() {
+@@ -33,3 +38,68 @@ fn main() {
      std::fs::write(&out, res).expect("写入资源文件");
      println!("cargo:rustc-link-arg-bin=winc={}", out.display());
  }
