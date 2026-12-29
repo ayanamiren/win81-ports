@@ -1,0 +1,6 @@
+LIBRARY dwmapi
+EXPORTS
+    DwmEnableBlurBehindWindow=w2kshim.DwmEnableBlurBehindWindow
+    DwmExtendFrameIntoClientArea=w2kshim.DwmExtendFrameIntoClientArea
+    DwmFlush=w2kshim.DwmFlush
+    DwmSetWindowAttribute=w2kshim.DwmSetWindowAttribute

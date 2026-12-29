@@ -27,6 +27,8 @@
 
 Winc 两个包怎么选：**Windows 8.1 用 `winc-win81-x64.zip`**；**Windows 7 / Windows Server 2008 R2 用 `winc-win7-x64.zip`**——它是 8.1 版原包加一层兼容 DLL（源码在 `winc/win7-shim/`），DLL 必须和 `winc.exe` 同目录，WinRT 功能（PDF 预览/通知类）降级不可用。win7 包不进 appcast，更新提示不要点更新（会换回 8.1 版丢兼容层），新版手动下载 win7 包覆盖。
 
+- Windows 2000 SP4 x86：`winc-win2000-x86.zip`（i686 + 兼容层 shim，见 `winc/win2000-shim/`；需 SSE2，手动更新）
+
 发布 Winc 新版的步骤：
 
 1. 改 `winc/src/crates/winc-version/src/lib.rs` 里的 `WIN81_BUILD`，编译、打 zip

@@ -1,0 +1,597 @@
+diff --git a/crates/winc-app/src/app/lifecycle/appearance.rs b/crates/winc-app/src/app/lifecycle/appearance.rs
+index c6b5de309..3d6ac3f19 100644
+--- a/crates/winc-app/src/app/lifecycle/appearance.rs
++++ b/crates/winc-app/src/app/lifecycle/appearance.rs
+@@ -347,12 +347,13 @@ pub(in crate::app) fn font_weights(config: &Config) -> cpui_render::FontWeights
+ /// 返回渲染层要加载的全部字体：界面与编辑区的字体和字重、汉字字形的语言，以及终端与
+ /// Markdown 正文的字体组（[`TERMINAL_FONT`]、[`PROSE_FONT`]）。
+ pub(crate) fn font_set(config: &Config) -> FontSet {
+-    let [mut mono, ui, terminal] = font_specs(config);
++    let [mut mono, mut ui, terminal] = font_specs(config);
+     // `WINC_FONT` 指定的字体文件排在编辑区字体的最前面，便于临时试用其他字体。
+     if let Some(path) = std::env::var_os("WINC_FONT") {
+         mono.insert(0, FontSpec::Path(path.into()));
+     }
+     mono.extend(preferred_mono());
++    legacy_windows_fonts(&mut mono, &mut ui);
+     let mut fonts = FontSet::default();
+     (fonts.mono, fonts.ui) = (mono, ui);
+     fonts.weights = font_weights(config);
+@@ -399,6 +400,35 @@ fn preferred_mono() -> Vec<FontSpec> {
+     .collect()
+ }
+ 
++/// Windows 2000 移植：渲染层的默认字体（Segoe UI、Cascadia Mono、Consolas）在
++/// Windows 2000 上都不存在，缺了它们程序会因找不到可用字体直接退出。现代字体
++/// 文件缺失时，补上该系统自带的 Tahoma（界面）与 Lucida Console / Courier New
++/// （等宽）。现代 Windows 上文件都在，不补，行为不变。
++fn legacy_windows_fonts(mono: &mut Vec<FontSpec>, ui: &mut Vec<FontSpec>) {
++    if !cfg!(windows) {
++        return;
++    }
++    let Some(root) = std::env::var_os("SystemRoot").or_else(|| std::env::var_os("WINDIR")) else {
++        return;
++    };
++    let fonts = PathBuf::from(root).join("Fonts");
++    let present = |names: &[&str]| names.iter().any(|name| fonts.join(name).is_file());
++    if !present(&["CascadiaMono.ttf", "consola.ttf"]) {
++        mono.extend(
++            ["lucon.ttf", "cour.ttf"]
++                .into_iter()
++                .map(|name| FontSpec::Path(fonts.join(name))),
++        );
++    }
++    if !present(&["segoeui.ttf"]) {
++        ui.extend(
++            ["tahoma.ttf", "arial.ttf", "verdana.ttf"]
++                .into_iter()
++                .map(|name| FontSpec::Path(fonts.join(name))),
++        );
++    }
++}
++
+ /// 把配置中以逗号分隔的字体名或字体文件路径转成 `FontSpec` 的列表，按书写顺序。
+ ///
+ /// 未配置或只有空白时返回空列表，使用渲染层的默认字体。
+diff --git a/crates/winc-app/src/app/workspace/files/pick.rs b/crates/winc-app/src/app/workspace/files/pick.rs
+index c3626513e..3665b5b31 100644
+--- a/crates/winc-app/src/app/workspace/files/pick.rs
++++ b/crates/winc-app/src/app/workspace/files/pick.rs
+@@ -367,20 +367,60 @@ impl App {
+                 Pick::SaveAs(id) => Some(*id),
+                 _ => None,
+             };
++            // Vista 之前没有 `IFileOpenDialog`，`rfd` 会静默失败；
++            // 旧系统改用 comdlg32/shell32 的旧版对话框（见
++            // `crate::windows::legacy_file_dialog`）。
++            let legacy = crate::windows::needs_legacy_file_dialog().then(|| {
++                let title = kind.title().trim_end_matches('…').to_owned();
++                let filter = filter.as_ref().map(|(label, exts)| {
++                    (
++                        (*label).to_owned(),
++                        exts.iter().map(|ext| (*ext).to_owned()).collect::<Vec<_>>(),
++                    )
++                });
++                (title, filter)
++            });
+             // 对话框在常驻的后台 STA 线程上运行，事件循环正常运行且不反复卸载 COM。
+             let dispatched = crate::windows::run_file_dialog(move || {
+                 // 最先构造 `DialogOwner`，确保即便后续准备目录阶段提前退出或 panic，也会经 `Drop` 恢复主窗口。
+                 let owner = main.and_then(crate::windows::DialogOwner::new);
+-                if let Pick::WslFolder(distro) = &kind {
+-                    dialog = dialog.set_directory(winc_editor::wsl::distro_root(distro));
+-                }
+-                if let Some(owner) = &owner {
+-                    dialog = dialog.set_parent(owner);
+-                }
+-                let path = match mode {
+-                    PickMode::OpenFile => dialog.pick_file(),
+-                    PickMode::OpenFolder => dialog.pick_folder(),
+-                    PickMode::SaveFile => dialog.set_file_name(&name).save_file(),
++                let path = if let Some((title, filter)) = &legacy {
++                    let legacy_mode = match mode {
++                        PickMode::OpenFile => crate::windows::LegacyPick::OpenFiles,
++                        PickMode::OpenFolder => crate::windows::LegacyPick::OpenFolder,
++                        PickMode::SaveFile => crate::windows::LegacyPick::SaveFile,
++                    };
++                    let dir = match &kind {
++                        Pick::WslFolder(distro) => {
++                            Some(winc_editor::wsl::distro_root(distro))
++                        }
++                        _ => dir.clone(),
++                    };
++                    crate::windows::legacy_file_dialog(
++                        owner.as_ref(),
++                        legacy_mode,
++                        false,
++                        title,
++                        &name,
++                        dir.as_deref(),
++                        filter
++                            .as_ref()
++                            .map(|(label, exts)| (label.as_str(), exts.as_slice())),
++                    )
++                    .into_iter()
++                    .next()
++                } else {
++                    if let Pick::WslFolder(distro) = &kind {
++                        dialog = dialog.set_directory(winc_editor::wsl::distro_root(distro));
++                    }
++                    if let Some(owner) = &owner {
++                        dialog = dialog.set_parent(owner);
++                    }
++                    match mode {
++                        PickMode::OpenFile => dialog.pick_file(),
++                        PickMode::OpenFolder => dialog.pick_folder(),
++                        PickMode::SaveFile => dialog.set_file_name(&name).save_file(),
++                    }
+                 };
+                 drop(owner);
+                 let _ = proxy.send_event(UserEvent::Picked(kind, path));
+diff --git a/crates/winc-app/src/app/workspace/files/pick_files.rs b/crates/winc-app/src/app/workspace/files/pick_files.rs
+index f578dea70..5789a6d38 100644
+--- a/crates/winc-app/src/app/workspace/files/pick_files.rs
++++ b/crates/winc-app/src/app/workspace/files/pick_files.rs
+@@ -68,7 +68,7 @@ impl App {
+                 "" => t!("settings-plugin-input-choose-file").to_owned(),
+                 title => title.to_owned(),
+             };
+-            let mut dialog = rfd::FileDialog::new().set_title(title);
++            let mut dialog = rfd::FileDialog::new().set_title(title.clone());
+             let main = if let Some(window) = self.window.handle.as_deref() {
+                 let Some(main) = crate::windows::begin_file_dialog(window) else {
+                     return false;
+@@ -80,16 +80,40 @@ impl App {
+             if !extensions.is_empty() {
+                 dialog = dialog.add_filter(t!("settings-plugin-input-filter"), &extensions);
+             }
++            // Vista 之前改用旧版对话框，理由见 `pick.rs`。
++            let legacy = crate::windows::needs_legacy_file_dialog().then(|| {
++                let filter = (!ask.extensions.is_empty()).then(|| {
++                    (
++                        t!("settings-plugin-input-filter").to_owned(),
++                        ask.extensions.clone(),
++                    )
++                });
++                (title.clone(), filter)
++            });
+             let dispatched = crate::windows::run_file_dialog(move || {
+                 // 最先构造 `DialogOwner`，确保提前退出或 panic 时也会经 `Drop` 恢复主窗口。
+                 let owner = main.and_then(crate::windows::DialogOwner::new);
+-                if let Some(owner) = &owner {
+-                    dialog = dialog.set_parent(owner);
+-                }
+-                let paths = if ask.multiple {
+-                    dialog.pick_files()
++                let paths = if let Some((title, filter)) = &legacy {
++                    Some(crate::windows::legacy_file_dialog(
++                        owner.as_ref(),
++                        crate::windows::LegacyPick::OpenFiles,
++                        ask.multiple,
++                        title,
++                        "",
++                        None,
++                        filter
++                            .as_ref()
++                            .map(|(label, exts)| (label.as_str(), exts.as_slice())),
++                    ))
+                 } else {
+-                    dialog.pick_file().map(|path| vec![path])
++                    if let Some(owner) = &owner {
++                        dialog = dialog.set_parent(owner);
++                    }
++                    if ask.multiple {
++                        dialog.pick_files()
++                    } else {
++                        dialog.pick_file().map(|path| vec![path])
++                    }
+                 };
+                 drop(owner);
+                 let event = UserEvent::PluginFiles(Box::new(ask), Ok(paths.unwrap_or_default()));
+diff --git a/crates/winc-app/src/windows.rs b/crates/winc-app/src/windows.rs
+index 189f72f85..3f70ef796 100644
+--- a/crates/winc-app/src/windows.rs
++++ b/crates/winc-app/src/windows.rs
+@@ -34,7 +34,8 @@ pub use display_link::DisplayLink;
+ #[cfg_attr(test, allow(unused_imports))]
+ pub use drag::drag_files;
+ pub use file_dialog::{
+-    DialogOwner, begin_file_dialog, raise_file_dialog, restore_after_file_dialog, run_file_dialog,
++    DialogOwner, LegacyPick, begin_file_dialog, legacy_file_dialog, needs_legacy_file_dialog,
++    raise_file_dialog, restore_after_file_dialog, run_file_dialog,
+ };
+ pub use file_drop::{FileDrag, FileDrop};
+ pub use jump_list::sync_jump_list;
+diff --git a/crates/winc-app/src/windows/file_dialog.rs b/crates/winc-app/src/windows/file_dialog.rs
+index 53daf4f6b..ace327bf6 100644
+--- a/crates/winc-app/src/windows/file_dialog.rs
++++ b/crates/winc-app/src/windows/file_dialog.rs
+@@ -9,7 +9,10 @@
+ // Win32 调用；句柄只在创建它们的线程上使用，主窗口的句柄只用于跨线程安全的调用。
+ #![allow(unsafe_code)]
+ 
++use std::ffi::OsString;
+ use std::num::NonZeroIsize;
++use std::os::windows::ffi::{OsStrExt, OsStringExt};
++use std::path::{Path, PathBuf};
+ use std::ptr::{null, null_mut};
+ use std::sync::{OnceLock, mpsc};
+ 
+@@ -242,6 +245,296 @@ unsafe extern "system" fn raise_visible(hwnd: HWND, _: LPARAM) -> BOOL {
+     0
+ }
+ 
++/// 旧版文件对话框的用途（Windows Vista 之前没有 `IFileOpenDialog`）。
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum LegacyPick {
++    /// 打开一个或多个文件。
++    OpenFiles,
++    /// 选择目录。
++    OpenFolder,
++    /// 另存为。
++    SaveFile,
++}
++
++/// 是否需要旧版文件对话框：`rfd` 在 Windows 上用 Vista 的
++/// `IFileOpenDialog`/`IFileSaveDialog`，Windows 2000/XP 上创建失败后
++/// 静默按取消处理，打开/另存为完全不可用。主版本小于 6 时改用
++/// comdlg32 的 `GetOpenFileNameW`/`GetSaveFileNameW` 与 shell32 的
++/// `SHBrowseForFolderW`。
++pub fn needs_legacy_file_dialog() -> bool {
++    static LEGACY: OnceLock<bool> = OnceLock::new();
++    *LEGACY.get_or_init(|| {
++        #[repr(C)]
++        struct OsVersionInfoW {
++            size: u32,
++            major: u32,
++            minor: u32,
++            build: u32,
++            platform: u32,
++            csd: [u16; 128],
++        }
++        #[link(name = "kernel32")]
++        unsafe extern "system" {
++            fn GetVersionExW(info: *mut OsVersionInfoW) -> BOOL;
++        }
++        let mut info = OsVersionInfoW {
++            size: size_of::<OsVersionInfoW>() as u32,
++            major: 0,
++            minor: 0,
++            build: 0,
++            platform: 0,
++            csd: [0; 128],
++        };
++        // SAFETY: `info` 是可写的栈变量，`size` 已按结构大小填写。
++        unsafe { GetVersionExW(&mut info) != 0 && info.major < 6 }
++    })
++}
++
++/// 路径转以 NUL 结尾的 UTF-16。
++fn wide_path(path: &Path) -> Vec<u16> {
++    path.as_os_str().encode_wide().chain([0]).collect()
++}
++
++/// 从以 NUL 结尾的 UTF-16 缓冲区读出路径；空串返回 `None`。
++fn path_from_wide(buffer: &[u16]) -> Option<PathBuf> {
++    let end = buffer.iter().position(|&unit| unit == 0)?;
++    (end > 0).then(|| PathBuf::from(OsString::from_wide(&buffer[..end])))
++}
++
++/// 在当前（STA）线程上弹旧版系统对话框，返回选中的路径；取消或失败
++/// 返回空列表。`multiple` 只对打开文件有效。`filter` 为显示名称与
++/// 扩展名列表（不含点）。
++pub fn legacy_file_dialog(
++    owner: Option<&DialogOwner>,
++    mode: LegacyPick,
++    multiple: bool,
++    title: &str,
++    name: &str,
++    dir: Option<&Path>,
++    filter: Option<(&str, &[String])>,
++) -> Vec<PathBuf> {
++    let hwnd = owner.map_or(null_mut(), |owner| owner.owner.get() as HWND);
++    match mode {
++        LegacyPick::OpenFolder => legacy_browse_folder(hwnd, title, dir)
++            .into_iter()
++            .collect(),
++        LegacyPick::OpenFiles | LegacyPick::SaveFile => {
++            legacy_open_save(hwnd, mode, multiple, title, name, dir, filter)
++        }
++    }
++}
++
++/// `OPENFILENAMEW`（commdlg.h 的布局；x86/x64 上字段偏移一致）。
++#[repr(C)]
++struct OpenFileNameW {
++    struct_size: u32,
++    owner: HWND,
++    instance: *mut core::ffi::c_void,
++    filter: *const u16,
++    custom_filter: *mut u16,
++    max_custom_filter: u32,
++    filter_index: u32,
++    file: *mut u16,
++    max_file: u32,
++    file_title: *mut u16,
++    max_file_title: u32,
++    initial_dir: *const u16,
++    title: *const u16,
++    flags: u32,
++    file_offset: u16,
++    file_extension: u16,
++    def_ext: *const u16,
++    cust_data: LPARAM,
++    hook: *mut core::ffi::c_void,
++    template_name: *const u16,
++    reserved: *mut core::ffi::c_void,
++    reserved2: u32,
++    flags_ex: u32,
++}
++
++#[link(name = "comdlg32")]
++unsafe extern "system" {
++    fn GetOpenFileNameW(ofn: *mut OpenFileNameW) -> BOOL;
++    fn GetSaveFileNameW(ofn: *mut OpenFileNameW) -> BOOL;
++}
++
++/// 旧版打开/另存为对话框（comdlg32）。
++fn legacy_open_save(
++    hwnd: HWND,
++    mode: LegacyPick,
++    multiple: bool,
++    title: &str,
++    name: &str,
++    dir: Option<&Path>,
++    filter: Option<(&str, &[String])>,
++) -> Vec<PathBuf> {
++    const OFN_OVERWRITEPROMPT: u32 = 0x2;
++    const OFN_HIDEREADONLY: u32 = 0x4;
++    const OFN_NOCHANGEDIR: u32 = 0x8;
++    const OFN_ALLOWMULTISELECT: u32 = 0x200;
++    const OFN_PATHMUSTEXIST: u32 = 0x800;
++    const OFN_FILEMUSTEXIST: u32 = 0x1000;
++    const OFN_EXPLORER: u32 = 0x80000;
++
++    // 筛选串格式：「名称\0*.ext;*.ext\0…\0\0」。
++    let mut filter_wide: Vec<u16> = Vec::new();
++    if let Some((label, extensions)) = filter.filter(|(_, exts)| !exts.is_empty()) {
++        filter_wide.extend(label.encode_utf16().chain([0]));
++        let patterns = extensions
++            .iter()
++            .map(|ext| format!("*.{ext}"))
++            .collect::<Vec<_>>()
++            .join(";");
++        filter_wide.extend(patterns.encode_utf16().chain([0]));
++    }
++    filter_wide.extend("All Files".encode_utf16().chain([0]));
++    filter_wide.extend("*.*".encode_utf16().chain([0, 0]));
++
++    let title_wide = wide(title);
++    let dir_wide = dir.map(wide_path);
++    let mut file_buffer = vec![0u16; 32_768];
++    if mode == LegacyPick::SaveFile {
++        for (slot, unit) in file_buffer.iter_mut().zip(name.encode_utf16()) {
++            *slot = unit;
++        }
++    }
++    let mut flags = OFN_EXPLORER | OFN_HIDEREADONLY | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST;
++    match mode {
++        LegacyPick::OpenFiles => {
++            flags |= OFN_FILEMUSTEXIST;
++            if multiple {
++                flags |= OFN_ALLOWMULTISELECT;
++            }
++        }
++        LegacyPick::SaveFile => flags |= OFN_OVERWRITEPROMPT,
++        LegacyPick::OpenFolder => unreachable!(),
++    }
++    let mut ofn = OpenFileNameW {
++        struct_size: size_of::<OpenFileNameW>() as u32,
++        owner: hwnd,
++        instance: null_mut(),
++        filter: filter_wide.as_ptr(),
++        custom_filter: null_mut(),
++        max_custom_filter: 0,
++        filter_index: 1,
++        file: file_buffer.as_mut_ptr(),
++        max_file: file_buffer.len() as u32,
++        file_title: null_mut(),
++        max_file_title: 0,
++        initial_dir: dir_wide.as_ref().map_or(null(), |dir| dir.as_ptr()),
++        title: title_wide.as_ptr(),
++        flags,
++        file_offset: 0,
++        file_extension: 0,
++        def_ext: null(),
++        cust_data: 0,
++        hook: null_mut(),
++        template_name: null(),
++        reserved: null_mut(),
++        reserved2: 0,
++        flags_ex: 0,
++    };
++    // SAFETY: `ofn` 各指针指向调用期间存活的缓冲区；对话框在当前
++    // STA 线程上模态运行，返回后缓冲区即不再被系统引用。
++    let ok = unsafe {
++        match mode {
++            LegacyPick::OpenFiles => GetOpenFileNameW(&mut ofn),
++            _ => GetSaveFileNameW(&mut ofn),
++        }
++    };
++    if ok == 0 {
++        return Vec::new();
++    }
++    // 多选时缓冲区是「目录\0文件1\0文件2\0\0」；单选是完整路径。
++    let mut parts = file_buffer
++        .split(|&unit| unit == 0)
++        .map_while(|part| (!part.is_empty()).then(|| PathBuf::from(OsString::from_wide(part))));
++    let Some(first) = parts.next() else {
++        return Vec::new();
++    };
++    let rest: Vec<PathBuf> = parts.collect();
++    if rest.is_empty() {
++        vec![first]
++    } else {
++        rest.into_iter().map(|file| first.join(file)).collect()
++    }
++}
++
++/// `BROWSEINFOW`（shlobj.h 的布局）。
++#[repr(C)]
++struct BrowseInfoW {
++    owner: HWND,
++    root: *mut core::ffi::c_void,
++    display_name: *mut u16,
++    title: *const u16,
++    flags: u32,
++    callback: Option<unsafe extern "system" fn(HWND, u32, LPARAM, LPARAM) -> i32>,
++    param: LPARAM,
++    image: i32,
++}
++
++#[link(name = "shell32")]
++unsafe extern "system" {
++    fn SHBrowseForFolderW(bi: *mut BrowseInfoW) -> *mut core::ffi::c_void;
++    fn SHGetPathFromIDListW(pidl: *const core::ffi::c_void, path: *mut u16) -> BOOL;
++}
++
++#[link(name = "ole32")]
++unsafe extern "system" {
++    fn CoTaskMemFree(ptr: *mut core::ffi::c_void);
++}
++
++/// 目录浏览对话框初始化时把起始目录设为选中项。
++unsafe extern "system" fn browse_callback(
++    hwnd: HWND,
++    msg: u32,
++    _param: LPARAM,
++    data: LPARAM,
++) -> i32 {
++    const BFFM_INITIALIZED: u32 = 1;
++    const BFFM_SETSELECTIONW: u32 = 0x467;
++    if msg == BFFM_INITIALIZED && data != 0 {
++        #[link(name = "user32")]
++        unsafe extern "system" {
++            fn SendMessageW(hwnd: HWND, msg: u32, wparam: usize, lparam: LPARAM) -> LPARAM;
++        }
++        // SAFETY: `data` 是调用方传入的起始目录宽字符串指针，
++        // 对话框存续期间有效；`hwnd` 是对话框窗口。
++        unsafe { SendMessageW(hwnd, BFFM_SETSELECTIONW, 1, data) };
++    }
++    0
++}
++
++/// 旧版选择目录对话框（shell32）。
++fn legacy_browse_folder(hwnd: HWND, title: &str, dir: Option<&Path>) -> Option<PathBuf> {
++    const BIF_RETURNONLYFSDIRS: u32 = 0x1;
++    let title_wide = wide(title);
++    let dir_wide = dir.map(wide_path);
++    let mut display = vec![0u16; 260];
++    let mut bi = BrowseInfoW {
++        owner: hwnd,
++        root: null_mut(),
++        display_name: display.as_mut_ptr(),
++        title: title_wide.as_ptr(),
++        flags: BIF_RETURNONLYFSDIRS,
++        callback: Some(browse_callback),
++        param: dir_wide.as_ref().map_or(0, |dir| dir.as_ptr() as LPARAM),
++        image: 0,
++    };
++    // SAFETY: `bi` 各指针指向调用期间存活的缓冲区；返回的 PIDL
++    // 由调用方用 `CoTaskMemFree` 释放。
++    let pidl = unsafe { SHBrowseForFolderW(&mut bi) };
++    if pidl.is_null() {
++        return None;
++    }
++    let mut path_buffer = vec![0u16; 32_768];
++    // SAFETY: `pidl` 是系统返回的有效 PIDL；`path_buffer` 足够大。
++    let ok = unsafe { SHGetPathFromIDListW(pidl, path_buffer.as_mut_ptr()) };
++    // SAFETY: `pidl` 只释放一次。
++    unsafe { CoTaskMemFree(pidl) };
++    (ok != 0).then(|| path_from_wide(&path_buffer)).flatten()
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/crates/winc-pty/src/helper/conpty.rs b/crates/winc-pty/src/helper/conpty.rs
+index fa403b61b..6990c59df 100644
+--- a/crates/winc-pty/src/helper/conpty.rs
++++ b/crates/winc-pty/src/helper/conpty.rs
+@@ -778,7 +778,9 @@ fn new_job() -> io::Result<OwnedHandle> {
+     }
+     // SAFETY: 句柄是刚建好的，交给 `OwnedHandle` 持有，之后不再用原始值。
+     let job = unsafe { OwnedHandle::from_raw_handle(job) };
+-    set_limits(&job, limit_flags(true))?;
++    // 限制设置失败（见 `set_limits` 的旧系统回退）也不让终端起不来，
++    // 作业只是不受限制约束。
++    let _ = set_limits(&job, limit_flags(true));
+     Ok(job)
+ }
+ 
+@@ -797,7 +799,20 @@ fn limit_flags(kill_on_close: bool) -> JOB_OBJECT_LIMIT {
+ }
+ 
+ /// 把作业 `job` 的限制设为 `flags`，其余限制清零。
++///
++/// `JOB_OBJECT_LIMIT_BREAKAWAY_OK` 是 Windows XP 才有的标志，Windows 2000 会以
++/// ERROR_INVALID_PARAMETER 拒绝整组限制；失败时去掉这个标志重试一次。
+ fn set_limits(job: &OwnedHandle, flags: JOB_OBJECT_LIMIT) -> io::Result<()> {
++    match set_limits_once(job, flags) {
++        Err(error) if flags & JOB_OBJECT_LIMIT_BREAKAWAY_OK != 0 => {
++            set_limits_once(job, flags & !JOB_OBJECT_LIMIT_BREAKAWAY_OK)
++                .map_err(|_| error)
++        }
++        result => result,
++    }
++}
++
++fn set_limits_once(job: &OwnedHandle, flags: JOB_OBJECT_LIMIT) -> io::Result<()> {
+     // SAFETY: 全零是 `JOBOBJECT_EXTENDED_LIMIT_INFORMATION` 的合法初值，随后只设 `LimitFlags`。
+     let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+     limits.BasicLimitInformation.LimitFlags = flags;
+diff --git a/crates/winc-pty/src/helper/conpty/winpty.rs b/crates/winc-pty/src/helper/conpty/winpty.rs
+index cdfdac1cf..281118fde 100644
+--- a/crates/winc-pty/src/helper/conpty/winpty.rs
++++ b/crates/winc-pty/src/helper/conpty/winpty.rs
+@@ -14,9 +14,10 @@ use std::os::windows::ffi::OsStrExt;
+ use std::os::windows::io::{FromRawHandle, OwnedHandle};
+ use std::sync::OnceLock;
+ 
+-use windows_sys::Win32::Foundation::HANDLE;
++use windows_sys::Win32::Foundation::{ERROR_INVALID_PARAMETER, GetLastError, HANDLE};
+ use windows_sys::Win32::System::LibraryLoader::{
+-    GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
++    GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
++    LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW,
+ };
+ 
+ type Err = *mut c_void;
+@@ -88,13 +89,26 @@ fn load() -> Option<Lib> {
+     }
+     let path: Vec<u16> = library.as_os_str().encode_wide().chain([0]).collect();
+     // SAFETY: 完整路径、以 NUL 结尾；只在库所在目录和系统目录里找依赖。模块不释放。
+-    let module = unsafe {
++    let mut module = unsafe {
+         LoadLibraryExW(
+             path.as_ptr(),
+             std::ptr::null_mut(),
+             LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+         )
+     };
++    if module.is_null() && unsafe { GetLastError() } == ERROR_INVALID_PARAMETER {
++        // `LOAD_LIBRARY_SEARCH_*` 是 Windows 8（及 KB2533623 补丁）才有的标志，更旧的系统
++        // （如 Windows 2000）会以 ERROR_INVALID_PARAMETER 拒绝。退回旧式标志重试：依赖改从
++        // `winpty.dll` 所在目录找，完整路径本身不变。新系统上第一次加载不会走到这里。
++        // SAFETY: 同上，路径仍是完整路径、以 NUL 结尾；模块不释放。
++        module = unsafe {
++            LoadLibraryExW(
++                path.as_ptr(),
++                std::ptr::null_mut(),
++                LOAD_WITH_ALTERED_SEARCH_PATH,
++            )
++        };
++    }
+     if module.is_null() {
+         return None;
+     }

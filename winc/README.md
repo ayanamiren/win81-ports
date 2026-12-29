@@ -8,6 +8,14 @@ Winc 是一个 Rust 写的代码编辑器。官方版只支持 Windows 10 1809 �
 - 编译目标：`x86_64-win7-windows-gnu`（Rust 1.99.1，标准库从源码编译，MinGW-w64）
 - 这是便携版：设置、最近打开的文件夹、未保存内容的备份都存在旁边的 `data` 文件夹里，不写进用户目录
 
+## 选哪个包
+
+| 系统 | 包 |
+|---|---|
+| Windows 8.1 x64 | `winc-win81-x64.zip` |
+| Windows 7 / Server 2008 R2 x64 | `winc-win7-x64.zip`（8.1 版 + 兼容 DLL，DLL 必须和 `winc.exe` 放在一起；手动更新，不要接受应用内更新提示） |
+| Windows 2000 SP4 x86（需 SSE2 级 CPU，奔腾 III 不行） | `winc-win2000-x86.zip`（i686 版 + Win2000 兼容层 shim，DLL 必须和 `winc.exe` 同目录；更新/插件市场/LSP 基本不可用，手动更新，不要接受应用内更新提示。说明见包内 `README-2000.txt`，shim 源码在 `win2000-shim/`） |
+
 ## 怎么用
 
 1. 把整个文件夹解压到任意位置，比如 `D:\winc`

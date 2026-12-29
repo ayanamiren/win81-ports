@@ -1,0 +1,3 @@
+LIBRARY propsys
+EXPORTS
+    PropVariantToBSTR=w2kshim.PropVariantToBSTR

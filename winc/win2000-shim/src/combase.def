@@ -1,0 +1,5 @@
+LIBRARY combase
+EXPORTS
+    CoCreateFreeThreadedMarshaler=ole32.CoCreateFreeThreadedMarshaler
+    CoIncrementMTAUsage=w2kshim.CoIncrementMTAUsage
+    CoTaskMemFree=ole32.CoTaskMemFree

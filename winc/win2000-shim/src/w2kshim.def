@@ -1,0 +1,31 @@
+EXPORTS
+    GetProcAddress=ShimGetProcAddress
+    GetModuleHandleA=ShimGetModuleHandleA
+    GetModuleHandleW=ShimGetModuleHandleW
+    CreateProcessW=ShimCreateProcessW
+    GetFullPathNameW=ShimGetFullPathNameW
+    NtOpenFile=ShimNtOpenFile
+    NtCreateNamedPipeFile=ShimNtCreateNamedPipeFile
+    ; Forwarders for the raw-dylib import descriptors retargeted to
+    ; w2kshim.dll by retarget_imports.py: those descriptors also
+    ; import Win2000-native functions, which forward to the real DLL.
+    DragQueryFileW=shell32.DragQueryFileW
+    SHChangeNotify=shell32.SHChangeNotify
+    CancelIo=kernel32.CancelIo
+    CloseHandle=kernel32.CloseHandle
+    CreateEventW=kernel32.CreateEventW
+    CreateFileW=kernel32.CreateFileW
+    CreateSemaphoreW=kernel32.CreateSemaphoreW
+    FreeLibrary=kernel32.FreeLibrary
+    GetFileInformationByHandle=kernel32.GetFileInformationByHandle
+    GetLastError=kernel32.GetLastError
+    GlobalFree=kernel32.GlobalFree
+    LoadLibraryExA=kernel32.LoadLibraryExA
+    MoveFileExW=kernel32.MoveFileExW
+    ReadDirectoryChangesW=kernel32.ReadDirectoryChangesW
+    ReleaseSemaphore=kernel32.ReleaseSemaphore
+    SetEvent=kernel32.SetEvent
+    SetFileAttributesW=kernel32.SetFileAttributesW
+    SetLastError=kernel32.SetLastError
+    WaitForSingleObject=kernel32.WaitForSingleObject
+    WaitForSingleObjectEx=kernel32.WaitForSingleObjectEx
